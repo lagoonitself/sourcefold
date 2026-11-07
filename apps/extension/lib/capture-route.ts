@@ -4,11 +4,10 @@ import { detectLinkKind, parseYouTubeLink, type SourceCaptureKind } from "@sourc
 export type SourceRoute =
   | { type: "youtube-video" }
   | { type: "fetch" } // Reddit, Hacker News, Bluesky: fetched from the page's own origin
-  | { type: "pdf-tab" }
+  | { type: "pdf-tab" } // PDFs and arXiv papers, read with the shared PDF extractor
   | { type: "web" } // the live page, as the user sees it
   | { type: "error"; message: string };
 
-export const PDF_TAB_MESSAGE = "Save PDFs from Add links in Sourcefold.";
 export const YOUTUBE_LIST_MESSAGE =
   "Open a single video to save its transcript, or add the playlist in the desktop app.";
 

@@ -2,6 +2,12 @@
 
 Each release's downloads are on the [releases page](https://github.com/lagoonitself/sourcefold/releases). The release workflow copies the section for the tagged version into the release notes, so every version needs a section here before it's tagged.
 
+## Unreleased
+
+### Fixed
+
+- The Chrome extension saves PDFs and arXiv papers. It used to refuse any PDF tab and every arXiv page (abstract, HTML or PDF) with "Save PDFs from Add links in Sourcefold". arXiv papers use arXiv's HTML version when there is one, otherwise the PDF; other PDFs are read with pdf.js in the tab.
+
 ## 0.7.1 (2026-11-06)
 
 ### Fixed

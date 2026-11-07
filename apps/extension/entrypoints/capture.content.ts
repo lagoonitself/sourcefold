@@ -6,9 +6,15 @@ import {
   type SourceExtractResult,
   type SubstackExtractResult,
 } from "@sourcefold/core";
-import { extractSubstack, fetchSourceCapture, webPageToCapture } from "@sourcefold/core/capture";
+import {
+  extractSubstack,
+  fetchPdfCapture,
+  fetchSourceCapture,
+  webPageToCapture,
+} from "@sourcefold/core/capture";
 import { extractXThread, type XExtractResult } from "../lib/x/extract";
-import { chooseSourceRoute, PDF_TAB_MESSAGE } from "../lib/capture-route";
+import { chooseSourceRoute } from "../lib/capture-route";
+import { loadPdfJs } from "../lib/pdf";
 import { captureYouTubeVideo } from "../lib/youtube";
 
 export type CaptureContentResponse =
@@ -34,7 +40,16 @@ async function captureSource(): Promise<CaptureContentResponse> {
       case "error":
         return { kind: "error", message: route.message };
       case "pdf-tab":
-        return { kind: "error", message: PDF_TAB_MESSAGE };
+        // PDFs and arXiv papers (abstract, HTML or PDF page): arXiv's HTML version when it has
+        // one, otherwise the PDF itself, read with pdf.js. The page's own origin serves the file.
+        return {
+          kind: "source",
+          result: await fetchPdfCapture(location.href, {
+            fetch: sourceFetchFromGlobalFetch(fetch.bind(globalThis)),
+            parseHtml,
+            loadPdfJs,
+          }),
+        };
       case "youtube-video":
         return { kind: "source", result: await captureYouTubeVideo(location.href) };
       case "fetch":

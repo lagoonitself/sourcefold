@@ -1,6 +1,7 @@
 import * as React from "react";
 import type { Highlight } from "@sourcefold/core";
 import { getHighlights } from "@/lib/api";
+import { onRefresh } from "@/lib/refresh";
 import { isSessionExpiredError } from "@/lib/remote-client";
 import { errorMessage } from "@/lib/utils";
 
@@ -48,10 +49,10 @@ export function useGroupHighlights(folderId: string | null): GroupHighlights {
 
   React.useEffect(() => {
     const reload = () => void refresh();
-    window.addEventListener("sourcefold:refresh", reload);
+    const offRefresh = onRefresh(["highlights", "items"], reload);
     window.addEventListener("sourcefold:auth-changed", reload);
     return () => {
-      window.removeEventListener("sourcefold:refresh", reload);
+      offRefresh();
       window.removeEventListener("sourcefold:auth-changed", reload);
     };
   }, [refresh]);

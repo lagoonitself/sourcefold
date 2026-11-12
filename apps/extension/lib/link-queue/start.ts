@@ -72,30 +72,45 @@ export function listenForLinkQueue(controller: LinkQueueController): void {
   });
 }
 
-/** Tells the server this extension is running. A failure (older server, offline) is ignored. */
-export async function checkInExtension(): Promise<void> {
+/**
+ * Tells the server this extension is running. Answers the waiting links' stamp and whether this
+ * browser can work the queue, or null when signed out or the check-in failed (older server,
+ * offline).
+ */
+export async function checkInExtension(): Promise<{
+  stamp: string | null;
+  canRun: boolean;
+} | null> {
   try {
     const signedIn = (await resolveAccountTarget()).type === "account";
-    if (!signedIn) return;
+    if (!signedIn) return null;
     const reachable = await isDesktopReachable();
-    await postLinkCheckIn(
-      checkInBody(
-        await extensionWorkerId(),
-        canRunQueue(signedIn, reachable),
-        browser.runtime.getManifest().version,
-      ),
+    const canRun = canRunQueue(signedIn, reachable);
+    const stamp = await postLinkCheckIn(
+      checkInBody(await extensionWorkerId(), canRun, browser.runtime.getManifest().version),
     );
+    return { stamp, canRun };
   } catch {
     // Silent: the queue works without check-ins.
+    return null;
   }
 }
 
 /** What the toolbar badge should show now, or null when the server can't be asked. */
-export async function readLinkBadge(): Promise<{ text: string; title: string } | null> {
+export async function readLinkBadge(): Promise<{
+  text: string;
+  title: string;
+  /** Some link is still waiting or being saved. */
+  open: boolean;
+} | null> {
   try {
     const rows = await listRecentAll();
     const seen = await fetchLinkWorkers().catch(() => null);
-    return { text: badgeText(needsYouCount(rows, seen)), title: badgeTitle(rows, seen) };
+    return {
+      text: badgeText(needsYouCount(rows, seen)),
+      title: badgeTitle(rows, seen),
+      open: rows.some((row) => row.status === "waiting" || row.status === "working"),
+    };
   } catch {
     return null;
   }

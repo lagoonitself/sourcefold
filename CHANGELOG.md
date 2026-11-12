@@ -6,7 +6,8 @@ Each release's downloads are on the [releases page](https://github.com/lagoonits
 
 ### Fixed
 
-- The desktop app reloads your library in the background every 15 minutes instead of every 2, and at most every 5 minutes when you switch back to it. Changes from elsewhere still arrive within seconds through live sync. The old rate used up most of the free database plan's monthly download allowance.
+- The desktop app no longer re-downloads your whole library every 2 minutes. It reloads only when something changed, and only the part that changed: a new highlight reloads highlights, not every source. Changes from other computers, the website, the extension and Claude still arrive within seconds. The old timer used up the free database plan's monthly download allowance.
+- The Chrome extension no longer downloads your list of waiting links every 30 seconds. It checks a small marker and reads the list only when something changed.
 - The Chrome extension saves PDFs and arXiv papers. It used to refuse any PDF tab and every arXiv page (abstract, HTML or PDF) with "Save PDFs from Add links in Sourcefold". arXiv papers use arXiv's HTML version when there is one, otherwise the PDF; other PDFs are read with pdf.js in the tab.
 
 ## 0.7.1 (2026-11-06)

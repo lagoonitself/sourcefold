@@ -8,6 +8,7 @@ import {
   type ShelfLinkInput,
   type ShelfLinkPatch,
 } from "@sourcefold/core";
+import { onRefresh } from "@/lib/refresh";
 import { errorMessage, openUrl } from "@/lib/utils";
 import {
   addShelfLinks,
@@ -106,10 +107,10 @@ export function useShelf(): ShelfController {
       setStatus("loading");
       void reload();
     };
-    window.addEventListener("sourcefold:refresh", handleRefresh);
+    const offRefresh = onRefresh(["shelf_links"], handleRefresh);
     window.addEventListener("sourcefold:auth-changed", handleAuthChanged);
     return () => {
-      window.removeEventListener("sourcefold:refresh", handleRefresh);
+      offRefresh();
       window.removeEventListener("sourcefold:auth-changed", handleAuthChanged);
     };
   }, [reload, commit]);

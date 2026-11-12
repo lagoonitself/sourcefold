@@ -50,7 +50,7 @@ export interface LiveSyncOptions {
   deviceId?: string | null;
   /** Called once per burst of changes made elsewhere. */
   onChange: (batch: SyncBatch) => void;
-  /** Called after (re)joining, coming back online or becoming visible: messages may have been missed. */
+  /** Called after every join but the first: messages may have been missed while disconnected. */
   onCatchUp: () => void;
   onState?: (state: LiveSyncState) => void;
   environment?: LiveSyncEnvironment | null;
@@ -269,21 +269,22 @@ export function createLiveSync(options: LiveSyncOptions): LiveSync {
   const offs: (() => void)[] = [];
   if (env) {
     offs.push(
+      // Back online or visible again: if the channel stayed joined, no message was missed and
+      // nothing needs reloading. Otherwise rejoin; joining catches up (SUBSCRIBED above).
       env.on("online", () => {
-        if (stopped) return;
+        if (stopped || current === "live") return;
         if (retryTimer) clearTimeout(retryTimer);
         retryTimer = null;
         nextRetry = retryMs;
-        if (current !== "live") join();
-        catchUp();
+        join();
       }),
       env.on("offline", () => {
         if (!stopped && current !== "off") setState("offline");
       }),
       env.on("visibilitychange", () => {
-        if (stopped || !env.isVisible()) return;
-        if (current !== "live" && !retryTimer) join();
-        catchUp();
+        // "connecting" means a join or a retry is already on its way.
+        if (stopped || !env.isVisible() || current === "live" || current === "connecting") return;
+        join();
       }),
     );
   }

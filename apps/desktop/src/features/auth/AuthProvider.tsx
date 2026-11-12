@@ -3,19 +3,10 @@ import { CircleAlert } from "lucide-react";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Logo } from "@/components/ui/Logo";
 import { isTauri } from "@/lib/api";
+import { onRefresh } from "@/lib/refresh";
 import { syncLocalCopy } from "../local-copy/local-copy";
 import { getSessionStatus, sessionFromStatus, type Session } from "@/lib/remote-client";
 import { WelcomeScreen } from "./WelcomeScreen";
-
-/**
- * The signed-in safety-net reload; live sync does the real work. A reload downloads the whole
- * library (about 1 MB at 1,000 sources), and the app stays open all day, so every 2 minutes used
- * ~700 MB a day: most of Supabase's free 5 GB monthly egress for one person (restricted
- * 2026-11-07). Every 15 minutes is ~100 MB a day.
- */
-export const SAFETY_REFRESH_MS = 15 * 60_000;
-/** Switching back to the window reloads at most this often. */
-export const FOCUS_REFRESH_MIN_MS = 5 * 60_000;
 
 export interface AuthContextType {
   signedIn: boolean;
@@ -74,45 +65,22 @@ export function AuthProvider({ children }: AuthProviderProps) {
     };
   }, [refresh]);
 
-  // Signed in, every reload also brings the copy on this computer up to date (it skips itself
-  // when turned off, and never runs twice at once).
+  // Signed in, the copy on this computer is brought up to date when its files can have changed:
+  // sources, groups, X posts or highlights (it skips itself when turned off, and never runs twice
+  // at once).
   React.useEffect(() => {
     if (!signedIn || offlineMode) return;
     const sync = () => {
       syncLocalCopy().catch((e) => console.error("Local copy failed", e));
     };
     sync();
-    window.addEventListener("sourcefold:refresh", sync);
-    return () => window.removeEventListener("sourcefold:refresh", sync);
+    return onRefresh(["items", "folders", "x_posts", "highlights"], sync);
   }, [signedIn, offlineMode]);
 
-  // Signed-in views reload on window focus (at most every 5 minutes) and every 15 minutes while
-  // visible. Live sync brings changes from elsewhere within seconds, so this is only the safety
-  // net; each reload is ~25 database requests and ~1 MB, which is why it isn't more often.
-  // Nothing runs once the session is gone (sign-out, or a 401 that cleared it).
-  React.useEffect(() => {
-    if (!signedIn) return;
-
-    let lastFocusRefresh = 0;
-    const onFocus = () => {
-      const now = Date.now();
-      if (now - lastFocusRefresh < FOCUS_REFRESH_MIN_MS) return;
-      lastFocusRefresh = now;
-      window.dispatchEvent(new Event("sourcefold:refresh"));
-    };
-    window.addEventListener("focus", onFocus);
-
-    const interval = setInterval(() => {
-      if (typeof document !== "undefined" && !document.hidden) {
-        window.dispatchEvent(new Event("sourcefold:refresh"));
-      }
-    }, SAFETY_REFRESH_MS);
-
-    return () => {
-      clearInterval(interval);
-      window.removeEventListener("focus", onFocus);
-    };
-  }, [signedIn]);
+  // No timer and no reload on focus: live sync tells the views what changed, and reloads
+  // everything once after it was disconnected (features/sync/LiveSyncProvider.tsx). A timer that
+  // re-read the whole library every 2 minutes, all day, used up Supabase's free egress
+  // (2026-11-07).
 
   if (loading) {
     return (

@@ -19,6 +19,7 @@ import {
   putOutlineSection,
   updateCard,
 } from "@/lib/api";
+import { onRefresh } from "@/lib/refresh";
 import { isSessionExpiredError } from "@/lib/remote-client";
 import type { MergeResult } from "@/lib/types";
 import { errorMessage } from "@/lib/utils";
@@ -151,10 +152,10 @@ export function useProjectData(projectId: string | null): ProjectData {
 
   React.useEffect(() => {
     const reload = () => void refresh();
-    window.addEventListener("sourcefold:refresh", reload);
+    const offRefresh = onRefresh(["cards", "outline_sections", "items", "folders"], reload);
     window.addEventListener("sourcefold:auth-changed", reload);
     return () => {
-      window.removeEventListener("sourcefold:refresh", reload);
+      offRefresh();
       window.removeEventListener("sourcefold:auth-changed", reload);
     };
   }, [refresh]);

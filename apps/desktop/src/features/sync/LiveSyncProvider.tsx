@@ -6,12 +6,14 @@ import {
   type SyncBatch,
 } from "@sourcefold/client";
 import { useAuth } from "@/features/auth/AuthProvider";
+import { requestRefresh } from "@/lib/refresh";
 import { getDeviceId, getSupabase } from "@/lib/supabase";
 
 // Signed in, changes made on another computer (or on the website, in the extension or by Claude)
-// reach this one within a second or two: the database sends a wake-up message and every view
-// reloads through `sourcefold:refresh`, which also brings the local copy's files up to date
-// (AuthProvider). See docs/dev/PLAN-sync.md.
+// reach this one within a second or two: the database sends a wake-up message naming the tables
+// that changed, and only the views showing those tables reload (lib/refresh.ts). After a
+// disconnect (sleep, network drop) everything reloads once, since messages may have been missed.
+// There is no timer. See docs/dev/PLAN-sync.md.
 
 export interface LiveSyncInfo {
   state: LiveSyncState;
@@ -27,10 +29,6 @@ export function useLiveSync(): LiveSyncInfo {
 
 /** Event other parts of the app can listen to for the ids that changed elsewhere. */
 export const REMOTE_CHANGE_EVENT = "sourcefold:remote-change";
-
-function refreshViews(): void {
-  window.dispatchEvent(new Event("sourcefold:refresh"));
-}
 
 export function LiveSyncProvider({ children }: { children: React.ReactNode }) {
   const { signedIn, offlineMode, session } = useAuth();
@@ -58,14 +56,14 @@ export function LiveSyncProvider({ children }: { children: React.ReactNode }) {
       onChange: (batch: SyncBatch) => {
         setInfo((prev) => ({ ...prev, lastChangeAt: new Date() }));
         window.dispatchEvent(new CustomEvent(REMOTE_CHANGE_EVENT, { detail: batch }));
-        refreshViews();
+        requestRefresh(batch.tables);
       },
       onCatchUp: () => {
         if (firstCatchUp) {
           firstCatchUp = false;
           return;
         }
-        refreshViews();
+        requestRefresh();
       },
       onState: (state) => setInfo((prev) => ({ ...prev, state })),
     });

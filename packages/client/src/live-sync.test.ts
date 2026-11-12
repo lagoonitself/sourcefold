@@ -235,12 +235,26 @@ describe("createLiveSync", () => {
     expect(s.catchUps()).toBeGreaterThanOrEqual(2);
   });
 
-  it("catches up when the window comes back into view", () => {
+  it("doesn't reload when the window comes back into view while still joined", () => {
     const s = setup();
     s.last().status("SUBSCRIBED");
     s.hide();
-    expect(s.catchUps()).toBe(1);
     s.show();
+    s.hide();
+    s.show();
+    expect(s.catchUps()).toBe(1);
+    expect(s.channels).toHaveLength(1);
+  });
+
+  it("catches up once after the channel dropped and came back", () => {
+    const s = setup();
+    s.last().status("SUBSCRIBED");
+    s.hide();
+    s.last().status("CLOSED");
+    vi.advanceTimersByTime(1000);
+    s.show();
+    expect(s.channels).toHaveLength(2);
+    s.last().status("SUBSCRIBED");
     expect(s.catchUps()).toBe(2);
   });
 

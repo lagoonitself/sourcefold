@@ -54,8 +54,15 @@ export function getLinkWorkers(): Promise<LinkWorkersSeen> {
   return remoteFetch<LinkWorkersSeen>("/api/link-queue/workers");
 }
 
-export async function checkInDesktop(worker: string, version: string | null): Promise<void> {
-  await remoteFetch<unknown>("/api/link-queue/workers", {
+/**
+ * Tells the account this app is running. Answers the waiting links' stamp, which changes whenever
+ * they change (null from an older server, or when it couldn't be read).
+ */
+export async function checkInDesktop(
+  worker: string,
+  version: string | null,
+): Promise<string | null> {
+  const answer = await remoteFetch<{ stamp?: unknown } | null>("/api/link-queue/workers", {
     method: "POST",
     body: JSON.stringify({
       worker,
@@ -64,6 +71,7 @@ export async function checkInDesktop(worker: string, version: string | null): Pr
       ...(version ? { version: version.slice(0, 40) } : {}),
     }),
   });
+  return typeof answer?.stamp === "string" ? answer.stamp : null;
 }
 
 /** Cancels a waiting link, or dismisses a failed one. */

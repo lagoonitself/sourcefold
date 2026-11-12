@@ -82,6 +82,33 @@ describe("link queue workers", () => {
     ]);
   });
 
+  it("answers a stamp that changes when the waiting links change", async () => {
+    const answer = async (rows: unknown[], count: number) => {
+      const db = {
+        rpc: async () => ({ data: null, error: null }),
+        from: () => {
+          const query = {
+            select: () => query,
+            eq: () => query,
+            order: () => query,
+            limit: async () => ({ data: rows, count, error: null }),
+          };
+          return query;
+        },
+      };
+      const response = await route.POST(
+        context(db),
+        post({ worker: "desktop:abc", kind: "desktop" }),
+      );
+      return ((await response.json()) as { data: { stamp: string | null } }).data.stamp;
+    };
+    const before = await answer([{ updated_at: "2026-11-12T10:00:00Z" }], 3);
+    expect(before).toBe("3:2026-11-12T10:00:00Z");
+    expect(await answer([{ updated_at: "2026-11-12T10:00:00Z" }], 3)).toBe(before);
+    expect(await answer([{ updated_at: "2026-11-12T10:05:00Z" }], 3)).not.toBe(before);
+    expect(await answer([{ updated_at: "2026-11-12T10:00:00Z" }], 2)).not.toBe(before);
+  });
+
   it("refuses a worker id that doesn't match its kind or isn't an id", async () => {
     const db = { rpc: async () => ({ data: null, error: null }) };
     for (const body of [

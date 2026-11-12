@@ -18,6 +18,7 @@ import {
   listenForLinkQueue,
   readLinkBadge,
 } from "../lib/link-queue/start";
+import { canSkipTick, quietKey, readQuietMemo, writeQuietMemo } from "../lib/link-queue/quiet";
 import { clearShelfIndex, findShelfLink, refreshShelfIndex, SHELF_INDEX_KEY } from "../lib/shelf";
 
 const SUCCESS_COLOR = "#1F5E4E";
@@ -63,12 +64,14 @@ async function clearAttentionBadge() {
 /** A green check is on the icon; the count waits until it clears. */
 let celebratingUntil = 0;
 
-async function refreshLinkBadge() {
-  if (Date.now() < celebratingUntil) return;
+/** Updates the badge; answers whether links are still open, or null when it couldn't tell. */
+async function refreshLinkBadge(): Promise<boolean | null> {
+  if (Date.now() < celebratingUntil) return null;
   const badge = await readLinkBadge();
-  if (!badge) return;
+  if (!badge) return null;
   if (badge.text) await showAttentionBadge(badge.text, badge.title);
   else await clearAttentionBadge();
+  return badge.open;
 }
 
 async function showLinksSavedBadge() {
@@ -167,9 +170,14 @@ export default defineBackground(() => {
   });
   listenForLinkQueue(linkQueue);
   const tick = async () => {
-    await checkInExtension();
+    const check = await checkInExtension();
+    const key = quietKey(check);
+    if (canSkipTick(await readQuietMemo(), key)) return;
     await linkQueue.run();
-    await refreshLinkBadge().catch(() => {});
+    const open = await refreshLinkBadge().catch(() => null);
+    // Remember the stamp from before the run: if the run changed anything, the next stamp
+    // differs and the next tick is a full one, which confirms it.
+    await writeQuietMemo(key && open !== null ? { key, quiet: !open } : null);
   };
   void browser.alarms.create(LINK_QUEUE_ALARM, { periodInMinutes: 0.5 });
   void tick();

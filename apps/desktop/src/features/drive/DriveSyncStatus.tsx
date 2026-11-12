@@ -3,6 +3,7 @@ import { AlertCircle, CloudUpload, HardDrive, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { isMacPlatform } from "../shortcuts/key-utils";
+import { onRefresh } from "@/lib/refresh";
 import { isRemoteConfigured } from "@/lib/remote-client";
 import { setBackupEnabledState, useBackupEnabled } from "./backup-store";
 import { fetchDriveStatus, triggerDriveSave } from "./drive-api";
@@ -68,18 +69,18 @@ export function DriveSyncStatus({ className, onSaved }: DriveSyncStatusProps) {
     };
 
     window.addEventListener("sourcefold:auth-changed", onAuthChanged);
-    window.addEventListener("sourcefold:refresh", loadStatus);
+    const offRefresh = onRefresh(["items", "folders", "x_posts"], () => void loadStatus());
 
     if (configured) {
       void loadStatus();
     }
 
-    // No timer or focus listener of its own: `sourcefold:refresh` (focus, the safety-net timer,
-    // live sync, local changes) already reloads it.
+    // No timer or focus listener of its own: it reloads when sources or groups change (live
+    // sync, this app's own writes), see lib/refresh.ts.
 
     return () => {
       window.removeEventListener("sourcefold:auth-changed", onAuthChanged);
-      window.removeEventListener("sourcefold:refresh", loadStatus);
+      offRefresh();
     };
   }, [configured, loadStatus]);
 

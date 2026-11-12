@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import type { LinkWorkersSeen } from "@sourcefold/core";
 import { useAuth } from "@/features/auth";
 import { getAppVersion } from "@/features/updates/update-store";
+import { REFRESH_EVENT, refreshAffects } from "@/lib/refresh";
 import { isRemoteConfigured, isSessionExpiredError } from "@/lib/remote-client";
 import type { Folder } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -72,6 +73,8 @@ export function LinkQueueStatus({ folders, onOpenItem }: LinkQueueStatusProps) {
   const [seen, setSeen] = React.useState<LinkWorkersSeen | null>(null);
   const [lastLooked, setLastLooked] = React.useState(() => readLastLooked());
   const [panelOpen, setPanelOpen] = React.useState(false);
+  const panelOpenRef = React.useRef(panelOpen);
+  panelOpenRef.current = panelOpen;
   const refreshRef = React.useRef<() => Promise<void>>(async () => {});
   // Starts the runner directly: link-queue writes (retry, claim) no longer reload the app.
   const startRef = React.useRef<() => void>(() => {});
@@ -119,12 +122,18 @@ export function LinkQueueStatus({ folders, onOpenItem }: LinkQueueStatusProps) {
     refreshRef.current = refresh;
 
     let version: string | null = null;
-    const checkIn = async () => {
+    let lastStamp: string | null = null;
+    /** Checks in; true when the waiting links changed since the last check-in (or can't tell). */
+    const checkIn = async (): Promise<boolean> => {
       try {
         version ??= await getAppVersion();
-        await checkInDesktop(desktopWorkerId(), version);
+        const stamp = await checkInDesktop(desktopWorkerId(), version);
+        const changed = stamp === null || stamp !== lastStamp;
+        lastStamp = stamp;
+        return changed;
       } catch {
         // The server may not have the table yet. Try again next minute.
+        return false;
       }
     };
 
@@ -172,25 +181,33 @@ export function LinkQueueStatus({ folders, onOpenItem }: LinkQueueStatusProps) {
       },
     );
 
-    const onRefresh = () => {
-      if (ignoreRefresh.current) return;
+    // New links arrive through live sync (link_queue inserts); everything else about them
+    // (retries from the website, the extension saving one) shows in the check-in's stamp.
+    const onRefresh = (event: Event) => {
+      if (ignoreRefresh.current || !refreshAffects(event, ["link_queue"])) return;
       void runner.start();
     };
     const onAuth = () => {
       if (!isRemoteConfigured()) runner.stop();
     };
-    window.addEventListener("sourcefold:refresh", onRefresh);
+    window.addEventListener(REFRESH_EVENT, onRefresh);
     window.addEventListener("sourcefold:auth-changed", onAuth);
 
     startRef.current = () => void runner.start();
     void checkIn();
     void runner.start();
+    // The check-in is the heartbeat that tells Claude and the website this app is running. The
+    // list itself is only downloaded again when its stamp changed, or while the panel is open
+    // (it shows how long ago Chrome checked in).
     const checkInTimer = window.setInterval(() => {
-      void checkIn();
-      void refresh();
+      void checkIn().then((changed) => {
+        if (changed) void runner.start();
+        else if (panelOpenRef.current) void refresh();
+      });
     }, CHECK_IN_MS);
+    // While links are being saved elsewhere (Chrome), follow them closely, but only on screen.
     const openTimer = window.setInterval(() => {
-      if (latest.some(isOpenRow)) void refresh();
+      if (!document.hidden && latest.some(isOpenRow)) void refresh();
     }, REFRESH_OPEN_MS);
 
     return () => {
@@ -198,7 +215,7 @@ export function LinkQueueStatus({ folders, onOpenItem }: LinkQueueStatusProps) {
       runner.stop();
       window.clearInterval(checkInTimer);
       window.clearInterval(openTimer);
-      window.removeEventListener("sourcefold:refresh", onRefresh);
+      window.removeEventListener(REFRESH_EVENT, onRefresh);
       window.removeEventListener("sourcefold:auth-changed", onAuth);
       refreshRef.current = async () => {};
       startRef.current = () => {};

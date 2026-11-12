@@ -48,11 +48,13 @@ export async function postLinkCheckIn(body: {
   kind: "extension";
   can_run: boolean;
   version: string;
-}): Promise<void> {
-  await apiFetchAccount<unknown>("/api/link-queue/workers", {
+}): Promise<string | null> {
+  const answer = await apiFetchAccount<{ stamp?: unknown } | null>("/api/link-queue/workers", {
     method: "POST",
     body: JSON.stringify(body),
   });
+  // The waiting links' stamp; null from an older server.
+  return typeof answer?.stamp === "string" ? answer.stamp : null;
 }
 
 /** Dismiss: the server sets a failed row to cancelled. */

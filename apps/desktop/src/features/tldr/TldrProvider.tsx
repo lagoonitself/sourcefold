@@ -10,6 +10,7 @@ import {
   DialogTitle,
 } from "@/components/ui/Dialog";
 import { getProjectItems } from "@/lib/api";
+import { onRefresh } from "@/lib/refresh";
 import type { Folder, Item } from "@/lib/types";
 import { errorMessage } from "@/lib/utils";
 import { canHaveTldr } from "./tldr-engine";
@@ -24,7 +25,10 @@ import {
 
 /** Above this many sources, "Write TL;DRs for this group" asks first (it uses the plan). */
 const CONFIRM_OVER = 25;
-/** The open project is checked for new saves (from the extension, Claude) at most this often. */
+/**
+ * The open project's sources and TL;DRs are reloaded when live sync says sources or TL;DRs changed,
+ * at most this often (a burst of saves gives one reload at the end, not one each).
+ */
 const RESCAN_MS = 60_000;
 
 /** The group and every group under it. */
@@ -69,6 +73,7 @@ export function TldrProvider({ projectId, folders }: TldrProviderProps) {
   projectRef.current = projectId;
   const projectItemsRef = React.useRef<Item[]>([]);
   const lastScanRef = React.useRef(0);
+  const laterScanRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const [confirm, setConfirm] = React.useState<{
     groupId: string;
     name: string;
@@ -92,7 +97,19 @@ export function TldrProvider({ projectId, folders }: TldrProviderProps) {
     const project = projectRef.current;
     if (!project) return;
     const now = Date.now();
-    if (!force && now - lastScanRef.current < RESCAN_MS) return;
+    if (!force && now - lastScanRef.current < RESCAN_MS) {
+      // Too soon: scan once when the window is over, so the latest change isn't lost.
+      laterScanRef.current ??= setTimeout(
+        () => {
+          laterScanRef.current = null;
+          void scanRef.current(false);
+        },
+        RESCAN_MS - (now - lastScanRef.current),
+      );
+      return;
+    }
+    if (laterScanRef.current) clearTimeout(laterScanRef.current);
+    laterScanRef.current = null;
     lastScanRef.current = now;
     try {
       const [items, tldrs] = await Promise.all([
@@ -122,6 +139,15 @@ export function TldrProvider({ projectId, folders }: TldrProviderProps) {
     }
   }, []);
 
+  const scanRef = React.useRef(scan);
+  scanRef.current = scan;
+  React.useEffect(
+    () => () => {
+      if (laterScanRef.current) clearTimeout(laterScanRef.current);
+    },
+    [],
+  );
+
   React.useEffect(() => {
     void tldrEngine.refreshAi();
   }, []);
@@ -132,21 +158,17 @@ export function TldrProvider({ projectId, folders }: TldrProviderProps) {
   }, [projectId, scan]);
 
   React.useEffect(() => {
-    const onRefresh = () => void scan(false);
-    const onFocus = () => void scan(false);
     const onAuth = () => {
       tldrEngine.reset();
       void tldrEngine.refreshAi();
       void scan(true);
     };
     const onAi = () => void tldrEngine.refreshAi();
-    window.addEventListener("sourcefold:refresh", onRefresh);
-    window.addEventListener("focus", onFocus);
+    const offRefresh = onRefresh(["items", "item_tldrs"], () => void scan(false));
     window.addEventListener("sourcefold:auth-changed", onAuth);
     window.addEventListener(AI_CHANGED_EVENT, onAi);
     return () => {
-      window.removeEventListener("sourcefold:refresh", onRefresh);
-      window.removeEventListener("focus", onFocus);
+      offRefresh();
       window.removeEventListener("sourcefold:auth-changed", onAuth);
       window.removeEventListener(AI_CHANGED_EVENT, onAi);
     };

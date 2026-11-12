@@ -64,5 +64,27 @@ export async function POST(ctx: RouteContext, request: Request) {
     console.error("Failed to record link worker check-in:", error);
     return jsonError(500, "Something went wrong. Try again.");
   }
-  return jsonData({ ok: true });
+  return jsonData({ ok: true, stamp: await linkQueueStamp(ctx) });
+}
+
+/**
+ * A short string that changes whenever the account's waiting links change (a row added, claimed,
+ * saved, failed, dismissed or deleted). Check-ins answer it, so the desktop app and the extension
+ * re-read the list only when it changed instead of downloading it every time they check in. Null
+ * when it can't be read; callers then read the list.
+ */
+export async function linkQueueStamp(ctx: RouteContext): Promise<string | null> {
+  try {
+    const { data, count, error } = await ctx.db
+      .from("link_queue")
+      .select("updated_at", { count: "exact" })
+      .eq("user_id", ctx.userId)
+      .order("updated_at", { ascending: false })
+      .limit(1);
+    if (error) return null;
+    const latest = (data as Array<{ updated_at?: unknown }> | null)?.[0]?.updated_at;
+    return `${count ?? "?"}:${typeof latest === "string" ? latest : "-"}`;
+  } catch {
+    return null;
+  }
 }

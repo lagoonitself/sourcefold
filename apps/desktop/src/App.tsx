@@ -45,6 +45,7 @@ import { KeyboardShortcutsDialog, useKeyboardShortcuts } from "@/features/shortc
 import { isMacPlatform, isTypingContext, matchesKeyCombo } from "@/features/shortcuts/key-utils";
 import type { Folder, Item } from "@/lib/types";
 import { archiveProject, getFolders, getItem, getItems, openImage } from "@/lib/api";
+import { REFRESH_EVENT, refreshAffects } from "@/lib/refresh";
 import { isRemoteConfigured, isSessionExpiredError } from "@/lib/remote-client";
 import { openUrl, cn, errorMessage } from "@/lib/utils";
 import { useProjectData } from "@/features/research/project-data/use-project-data";
@@ -396,12 +397,12 @@ export function App() {
     void refreshItems();
   }, [refreshItems]);
 
-  // Periodic / on-focus refreshes (signed in) reload both lists. Signing in or out swaps the data
-  // source, so drop everything shown from the old one before reloading.
+  // Refreshes reload the groups and the open list when they changed (lib/refresh.ts). Signing in
+  // or out swaps the data source, so drop everything shown from the old one before reloading.
   React.useEffect(() => {
-    const handleRefreshEvent = () => {
-      void refreshFolders();
-      void refreshItems();
+    const handleRefreshEvent = (event?: Event) => {
+      if (!event || refreshAffects(event, ["folders"])) void refreshFolders();
+      if (!event || refreshAffects(event, ["items", "x_posts"])) void refreshItems();
     };
     const handleAuthChanged = () => {
       setItems([]);
@@ -409,10 +410,10 @@ export function App() {
       setReaderItem(null);
       handleRefreshEvent();
     };
-    window.addEventListener("sourcefold:refresh", handleRefreshEvent);
+    window.addEventListener(REFRESH_EVENT, handleRefreshEvent);
     window.addEventListener("sourcefold:auth-changed", handleAuthChanged);
     return () => {
-      window.removeEventListener("sourcefold:refresh", handleRefreshEvent);
+      window.removeEventListener(REFRESH_EVENT, handleRefreshEvent);
       window.removeEventListener("sourcefold:auth-changed", handleAuthChanged);
     };
   }, [refreshFolders, refreshItems]);

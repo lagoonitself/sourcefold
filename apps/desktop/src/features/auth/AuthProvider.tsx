@@ -7,10 +7,15 @@ import { syncLocalCopy } from "../local-copy/local-copy";
 import { getSessionStatus, sessionFromStatus, type Session } from "@/lib/remote-client";
 import { WelcomeScreen } from "./WelcomeScreen";
 
-/** The signed-in safety-net reload; live sync does the real work. */
-export const SAFETY_REFRESH_MS = 2 * 60_000;
+/**
+ * The signed-in safety-net reload; live sync does the real work. A reload downloads the whole
+ * library (about 1 MB at 1,000 sources), and the app stays open all day, so every 2 minutes used
+ * ~700 MB a day: most of Supabase's free 5 GB monthly egress for one person (restricted
+ * 2026-11-07). Every 15 minutes is ~100 MB a day.
+ */
+export const SAFETY_REFRESH_MS = 15 * 60_000;
 /** Switching back to the window reloads at most this often. */
-export const FOCUS_REFRESH_MIN_MS = 60_000;
+export const FOCUS_REFRESH_MIN_MS = 5 * 60_000;
 
 export interface AuthContextType {
   signedIn: boolean;
@@ -81,9 +86,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
     return () => window.removeEventListener("sourcefold:refresh", sync);
   }, [signedIn, offlineMode]);
 
-  // Signed-in views reload on window focus (at most once a minute) and every 2 minutes while
+  // Signed-in views reload on window focus (at most every 5 minutes) and every 15 minutes while
   // visible. Live sync brings changes from elsewhere within seconds, so this is only the safety
-  // net; each reload is ~25 database requests, which is why it isn't every 30 s any more.
+  // net; each reload is ~25 database requests and ~1 MB, which is why it isn't more often.
   // Nothing runs once the session is gone (sign-out, or a 401 that cleared it).
   React.useEffect(() => {
     if (!signedIn) return;

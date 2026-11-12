@@ -278,4 +278,6 @@ Plan: `docs/dev/PLAN-link-status.md`.
 - [x] Link-queue bookkeeping no longer reloads the app; Retry starts the runner directly
 - [x] Safety-net reload every 2 minutes (was 30 s), focus reload at most once a minute, no duplicate Drive status timer
 - [x] Merged and released as v0.7.1 (installed apps update themselves)
+- [x] 2026-11-12: Supabase restricted the org for egress (the loop used the 5 GB monthly quota); safety-net reload now every 15 minutes, focus reload at most every 5
+- [ ] Release 0.7.2 once the Supabase billing cycle resets
 - [ ] Owner checks Disk IO and request counts a day later

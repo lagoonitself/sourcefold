@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <defs>
     <linearGradient id="sourcefold-ink" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#262A33" />
-      <stop offset="100%" stop-color="#121419" />
+      <stop offset="0%" stop-color="#242424" />
+      <stop offset="100%" stop-color="#0C0C0C" />
     </linearGradient>
     <path
       id="sourcefold-fold"
@@ -12,7 +12,7 @@
       <use href="#sourcefold-fold" />
     </clipPath>
   </defs>
-  <!-- macOS squircle with ~10% safe margin: an ink tile -->
+  <!-- macOS squircle with ~10% safe margin: a black tile -->
   <rect x="100" y="100" width="824" height="824" rx="200" fill="url(#sourcefold-ink)" />
   <rect
     x="108"
@@ -25,7 +25,7 @@
     stroke-opacity="0.10"
     stroke-width="16"
   />
-  <!-- The folded S in paper white, its middle fold run over with the highlighter -->
-  <use href="#sourcefold-fold" fill="#FCFCFB" />
-  <rect x="240" y="452" width="544" height="120" fill="#F5DC3C" clip-path="url(#sourcefold-fold-clip)" />
+  <!-- The folded S in white, its middle fold in grey -->
+  <use href="#sourcefold-fold" fill="#FFFFFF" />
+  <rect x="240" y="452" width="544" height="120" fill="#8C8C8C" clip-path="url(#sourcefold-fold-clip)" />
 </svg>

@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* Sourcefold desktop: "ink and highlighter". See docs/dev/DESIGN.md, "Desktop app". */
+/* Sourcefold desktop: black and white, like Lagoon Music and Lagoon Movies. See docs/dev/DESIGN.md. */
 
 /* A reader page set to Paper or Sepia stays light inside a dark app (see "Reader pages"). */
 @custom-variant dark (&:is(.dark *):not(.theme-light *));
@@ -43,19 +43,6 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
 
-  --color-source-grokipedia: var(--source-grokipedia);
-  --color-source-wikipedia: var(--source-wikipedia);
-  --color-source-substack: var(--source-substack);
-  --color-source-x: var(--source-x);
-  --color-source-note: var(--source-note);
-  --color-source-image: var(--source-image);
-  --color-source-youtube: var(--source-youtube);
-  --color-source-web: var(--source-web);
-  --color-source-reddit: var(--source-reddit);
-  --color-source-pdf: var(--source-pdf);
-  --color-source-hackernews: var(--source-hackernews);
-  --color-source-bluesky: var(--source-bluesky);
-
   --font-sans:
     "Geist Variable", -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", sans-serif;
   --font-serif: "Newsreader Variable", "Iowan Old Style", Georgia, Cambria, serif;
@@ -74,7 +61,6 @@
   --animate-fade-in: fade-in 160ms var(--ease-out) both;
   --animate-pop-in: pop-in 220ms var(--ease-spring) both;
   --animate-rise-in: rise-in 320ms var(--ease-out) both;
-  --animate-marker-sweep: marker-sweep 640ms var(--ease-out) 80ms both;
   --animate-shimmer: shimmer 1.4s linear infinite;
 
   @keyframes fade-in {
@@ -105,14 +91,6 @@
       transform: none;
     }
   }
-  @keyframes marker-sweep {
-    from {
-      background-size: 0% 100%;
-    }
-    to {
-      background-size: 100% 100%;
-    }
-  }
   @keyframes shimmer {
     from {
       background-position: 150% 0;
@@ -125,138 +103,104 @@
 
 :root,
 .theme-light {
-  /* The window is a desk; the main content is a sheet of paper lying on it. */
-  --desk: #e8eaee;
-  --background: #fcfcfb;
-  --foreground: #15181e;
+  --desk: #f3f3f3;
+  --background: #ffffff;
+  --foreground: #000000;
   --card: #ffffff;
-  --card-foreground: #15181e;
+  --card-foreground: #000000;
   --popover: #ffffff;
-  --popover-foreground: #15181e;
-  /* Actions are written in ink. */
-  --primary: #15181e;
-  --primary-foreground: #fcfcfb;
-  --secondary: #f1f2f5;
-  --secondary-foreground: #15181e;
-  --muted: #f1f2f5;
-  --muted-foreground: #5e6573;
-  --accent: #eaecf0;
-  --accent-foreground: #15181e;
-  /* The highlighter: the current place (group heading, open group) and highlights. */
-  --marker: #f7e35a;
-  --marker-from: 58%;
-  --marker-to: 90%;
-  --marker-soft: #fbf1b0;
-  --marker-strong: #f5dc3c;
-  --marker-strong-foreground: #15181e;
+  --popover-foreground: #000000;
+  /* Black marks the one main action. */
+  --primary: #000000;
+  --primary-foreground: #ffffff;
+  --secondary: #f3f3f3;
+  --secondary-foreground: #000000;
+  --muted: #f3f3f3;
+  --muted-foreground: #5f5f5f;
+  --accent: #e8e8e8;
+  --accent-foreground: #000000;
+  /* Highlights and search matches, in greys; the strongest one is solid ink. */
+  --marker: #c4c4c4;
+  --marker-soft: #e2e2e2;
+  --marker-strong: #000000;
+  --marker-strong-foreground: #ffffff;
+  /* Red is only for deleting and for errors. */
   --destructive: #c2362b;
   --destructive-foreground: #ffffff;
-  --warning: #b25e09;
-  --success: #2f8a57;
-  --border: #e1e4ea;
-  --border-strong: #cdd2da;
-  --input: #d9dde4;
-  --ring: #15181e;
+  --warning: #5f5f5f;
+  --success: #000000;
+  --border: #e4e4e4;
+  --border-strong: #cccccc;
+  --input: #d6d6d6;
+  --ring: #000000;
   --radius: 8px;
   --sidebar: var(--desk);
-  --sidebar-foreground: #15181e;
-  --sidebar-primary: #15181e;
-  --sidebar-primary-foreground: #fcfcfb;
-  --sidebar-accent: rgba(255, 255, 255, 0.72);
-  --sidebar-accent-foreground: #15181e;
-  --sidebar-border: #d6dae1;
-  --sidebar-ring: #15181e;
+  --sidebar-foreground: #000000;
+  --sidebar-primary: #000000;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #e4e4e4;
+  --sidebar-accent-foreground: #000000;
+  --sidebar-border: #dcdcdc;
+  --sidebar-ring: #000000;
 
   --shadow-sheet:
-    0 0 0 1px rgba(21, 24, 30, 0.06), 0 1px 2px rgba(21, 24, 30, 0.04),
-    0 12px 32px -16px rgba(21, 24, 30, 0.16);
+    0 0 0 1px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04),
+    0 12px 32px -16px rgba(0, 0, 0, 0.16);
   --shadow-float:
-    0 0 0 1px rgba(21, 24, 30, 0.07), 0 2px 4px rgba(21, 24, 30, 0.04),
-    0 16px 40px -12px rgba(21, 24, 30, 0.22);
-  --shadow-raised: 0 0 0 1px rgba(21, 24, 30, 0.08), 0 1px 2px rgba(21, 24, 30, 0.06);
-  --overlay: rgba(21, 24, 30, 0.32);
-
-  --source-grokipedia: #4b4fa8;
-  --source-wikipedia: #3f4a5a;
-  --source-substack: #c2610c;
-  --source-x: #1c2533;
-  --source-note: #7a3e73;
-  --source-image: #0e7490;
-  --source-youtube: #b4235a;
-  --source-web: #4d5b6b;
-  --source-reddit: #a33b12;
-  --source-pdf: #7a4b2a;
-  --source-hackernews: #5f6b0e;
-  --source-bluesky: #1d5fd1;
+    0 0 0 1px rgba(0, 0, 0, 0.07), 0 2px 4px rgba(0, 0, 0, 0.04),
+    0 16px 40px -12px rgba(0, 0, 0, 0.22);
+  --shadow-raised: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.06);
+  --overlay: rgba(0, 0, 0, 0.32);
 }
 
 .dark {
-  --desk: #0e0f13;
-  --background: #17191e;
-  --foreground: #ecedef;
-  --card: #1c1e24;
-  --card-foreground: #ecedef;
-  --popover: #1e2027;
-  --popover-foreground: #ecedef;
-  --primary: #ecedef;
-  --primary-foreground: #15171c;
-  --secondary: #22252c;
-  --secondary-foreground: #ecedef;
-  --muted: #22252c;
-  --muted-foreground: #979eaa;
-  --accent: #272a32;
-  --accent-foreground: #ecedef;
-  /* On dark paper the highlighter sits lower, like an underline, so light text keeps its contrast. */
-  --marker: #b9a332;
-  --marker-from: 80%;
-  --marker-to: 96%;
-  --marker-soft: #3a361d;
-  --marker-strong: #ead34b;
-  --marker-strong-foreground: #15171c;
-  --destructive: #f0857a;
-  --destructive-foreground: #15171c;
-  --warning: #f2a65a;
-  --success: #6cc794;
-  --border: #2a2e36;
-  --border-strong: #3a3f49;
-  --input: #343842;
-  --ring: #ecedef;
+  /* The page is black; #161616 is raised, #242424 chosen, #333 held: Lagoon's greys. */
+  --desk: #000000;
+  --background: #000000;
+  --foreground: #ffffff;
+  --card: #161616;
+  --card-foreground: #ffffff;
+  --popover: #161616;
+  --popover-foreground: #ffffff;
+  --primary: #ffffff;
+  --primary-foreground: #000000;
+  --secondary: #242424;
+  --secondary-foreground: #ffffff;
+  --muted: #1c1c1c;
+  --muted-foreground: #a3a3a3;
+  --accent: #242424;
+  --accent-foreground: #ffffff;
+  --marker: #5c5c5c;
+  --marker-soft: #333333;
+  --marker-strong: #ffffff;
+  --marker-strong-foreground: #000000;
+  --destructive: #ff8a80;
+  --destructive-foreground: #000000;
+  --warning: #a3a3a3;
+  --success: #ffffff;
+  --border: #242424;
+  --border-strong: #3d3d3d;
+  --input: #333333;
+  --ring: #ffffff;
   --sidebar: var(--desk);
-  --sidebar-foreground: #ecedef;
-  --sidebar-primary: #ecedef;
-  --sidebar-primary-foreground: #15171c;
-  --sidebar-accent: rgba(255, 255, 255, 0.06);
-  --sidebar-accent-foreground: #ecedef;
-  --sidebar-border: #23262d;
-  --sidebar-ring: #ecedef;
+  --sidebar-foreground: #ffffff;
+  --sidebar-primary: #ffffff;
+  --sidebar-primary-foreground: #000000;
+  --sidebar-accent: #242424;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #242424;
+  --sidebar-ring: #ffffff;
 
-  --shadow-sheet:
-    0 0 0 1px rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.3),
-    0 12px 32px -16px rgba(0, 0, 0, 0.6);
-  --shadow-float:
-    0 0 0 1px rgba(255, 255, 255, 0.08), 0 2px 4px rgba(0, 0, 0, 0.3),
-    0 18px 44px -12px rgba(0, 0, 0, 0.7);
-  --shadow-raised: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.4);
-  --overlay: rgba(5, 6, 8, 0.56);
-
-  /* Source-type marks, same values as docs/dev/DESIGN.md and the web app */
-  --source-grokipedia: #9fa3f0;
-  --source-wikipedia: #c3cad4;
-  --source-substack: #f2a65a;
-  --source-x: #e6eaf0;
-  --source-note: #d9a0d2;
-  --source-image: #67c6de;
-  --source-youtube: #f08ab0;
-  --source-web: #b4bfcc;
-  --source-reddit: #f59e7a;
-  --source-pdf: #d8a887;
-  --source-hackernews: #c5d16a;
-  --source-bluesky: #8db4f7;
+  --shadow-sheet: 0 0 0 1px #242424;
+  --shadow-float: 0 0 0 1px #2e2e2e, 0 16px 50px rgba(0, 0, 0, 0.6);
+  --shadow-raised: 0 0 0 1px rgba(255, 255, 255, 0.1);
+  --overlay: rgba(0, 0, 0, 0.72);
 }
 
 /*
  * Reader pages: the reader's own page colour (reader-prefs.ts, pageClass). Paper and Dark reuse
- * the light and dark tokens on the reader sheet; Sepia and Black change only the paper and ink.
+ * the light and dark tokens on the reader sheet. Sepia is the one warm page, for those who pick it;
+ * Black is Dark with softer text and no frame.
  */
 .theme-light {
   color-scheme: light;
@@ -293,22 +237,22 @@
 .theme-black {
   --background: #000000;
   --foreground: #d6d6d6;
-  --card: #111214;
+  --card: #161616;
   --card-foreground: #d6d6d6;
-  --popover: #141518;
+  --popover: #161616;
   --popover-foreground: #d6d6d6;
   --primary: #d6d6d6;
   --primary-foreground: #000000;
-  --secondary: #16171a;
+  --secondary: #1c1c1c;
   --secondary-foreground: #d6d6d6;
-  --muted: #16171a;
-  --muted-foreground: #979aa1;
-  --accent: #1d1f23;
+  --muted: #1c1c1c;
+  --muted-foreground: #a3a3a3;
+  --accent: #242424;
   --accent-foreground: #d6d6d6;
-  --marker-soft: #332f17;
-  --border: #222428;
-  --border-strong: #33363c;
-  --input: #2e3136;
+  --marker-soft: #333333;
+  --border: #242424;
+  --border-strong: #3d3d3d;
+  --input: #333333;
   --ring: #d6d6d6;
   /* Black stays black to the window's edge: no lighter frame and no light hairline. */
   --desk: #000000;
@@ -390,44 +334,6 @@
 }
 .shadow-raised {
   box-shadow: var(--shadow-raised);
-}
-
-/*
- * The highlighter stroke behind text. `marker` draws it; add `marker-sweep` to draw it in from the
- * left, for example when a group opens. Works across wrapped lines.
- */
-.marker {
-  background-image: linear-gradient(
-    to bottom,
-    transparent var(--marker-from),
-    var(--marker) var(--marker-from),
-    var(--marker) var(--marker-to),
-    transparent var(--marker-to)
-  );
-  background-repeat: no-repeat;
-  background-size: 100% 100%;
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
-  padding-inline: 0.14em;
-  margin-inline: -0.14em;
-  border-radius: 0.12em;
-}
-.marker-sweep {
-  animation: var(--animate-marker-sweep);
-}
-
-/* Paper grain on the desk only; the sheet stays clean. */
-.desk-grain {
-  background-color: var(--desk);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .045 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-}
-.dark .desk-grain {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .025 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-}
-
-/* The reader's Black page: plain black, no grain. */
-.desk-grain.theme-black {
-  background-image: none;
 }
 
 /* Loading placeholder shaped like the content it replaces. */

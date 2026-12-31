@@ -4,6 +4,10 @@ Each release's downloads are on the [releases page](https://github.com/lagoonits
 
 ## Unreleased
 
+### Looks
+
+- The desktop app is black and white, like Lagoon Music and Lagoon Movies. The yellow highlighter, the blue greys and the coloured source icons are gone, in dark and in light, and the app icon matches.
+
 ### Faster
 
 - Big projects open right away. Lists used to load the full text of every source in the project; now they load titles and details, and a source's text loads when you open it. A project with 1,000 long sources opened in about 4 seconds with the window frozen; it now takes under a tenth of a second.

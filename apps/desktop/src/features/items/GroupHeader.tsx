@@ -188,9 +188,7 @@ export function GroupHeader({
     <header className="shrink-0">
       <div className="pb-1">
         <h1 className="min-w-0 font-serif text-[30px] font-medium leading-[36px] tracking-[-0.02em] text-foreground @[560px]/view:text-[40px] @[560px]/view:leading-[44px]">
-          <span className="marker marker-sweep" key={folderId}>
-            {folder.name}
-          </span>
+          {folder.name}
         </h1>
       </div>
 

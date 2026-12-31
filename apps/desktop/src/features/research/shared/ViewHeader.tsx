@@ -11,15 +11,13 @@ export interface ViewHeaderProps {
   children?: React.ReactNode;
 }
 
-/** The project view's title in Newsreader with the highlighter stroke, like a group's heading. */
+/** The project view's title in Newsreader, like a group's heading. */
 export function ViewHeader({ title, summary, actions, children }: ViewHeaderProps) {
   return (
     <header className="shrink-0">
       <div className="pb-1">
         <h1 className="min-w-0 font-serif text-[30px] font-medium leading-[36px] tracking-[-0.02em] text-foreground @[560px]/view:text-[40px] @[560px]/view:leading-[44px]">
-          <span className="marker marker-sweep" key={title}>
-            {title}
-          </span>
+          {title}
         </h1>
       </div>
       <div

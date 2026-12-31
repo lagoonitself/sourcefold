@@ -144,7 +144,7 @@ export function SettingsDialog({
                 className={cn(
                   "h-8 flex items-center gap-2.5 px-3 rounded-[8px] text-[13px] font-medium transition-colors cursor-pointer select-none whitespace-nowrap",
                   isActive
-                    ? "bg-background shadow-raised text-foreground font-medium"
+                    ? "bg-accent text-foreground font-medium"
                     : "text-muted-foreground hover:text-foreground hover:bg-background/40",
                 )}
               >
@@ -274,19 +274,19 @@ export function SettingsDialog({
                     >
                       <div
                         className="h-16 w-full rounded-[6px] p-2 flex flex-col justify-end overflow-hidden"
-                        style={{ backgroundColor: "#e8eaee", borderColor: "#e1e4ea" }}
+                        style={{ backgroundColor: "#f3f3f3", borderColor: "#e4e4e4" }}
                       >
                         <div
                           className="h-9 w-full rounded-[4px] p-1.5 flex flex-col justify-center gap-1 shadow-xs"
-                          style={{ backgroundColor: "#fcfcfb" }}
+                          style={{ backgroundColor: "#ffffff" }}
                         >
                           <div
                             className="h-1 w-7 rounded-full"
-                            style={{ backgroundColor: "#15181e" }}
+                            style={{ backgroundColor: "#000000" }}
                           />
                           <div
                             className="h-1 w-11 rounded-full"
-                            style={{ backgroundColor: "#979eaa" }}
+                            style={{ backgroundColor: "#a3a3a3" }}
                           />
                         </div>
                       </div>
@@ -310,19 +310,19 @@ export function SettingsDialog({
                       <div className="dark w-full">
                         <div
                           className="h-16 w-full rounded-[6px] p-2 flex flex-col justify-end overflow-hidden"
-                          style={{ backgroundColor: "#0e0f13", borderColor: "#2a2e36" }}
+                          style={{ backgroundColor: "#000000", borderColor: "#242424" }}
                         >
                           <div
                             className="h-9 w-full rounded-[4px] p-1.5 flex flex-col justify-center gap-1 shadow-xs"
-                            style={{ backgroundColor: "#17191e" }}
+                            style={{ backgroundColor: "#161616" }}
                           >
                             <div
                               className="h-1 w-7 rounded-full"
-                              style={{ backgroundColor: "#ecedef" }}
+                              style={{ backgroundColor: "#ffffff" }}
                             />
                             <div
                               className="h-1 w-11 rounded-full"
-                              style={{ backgroundColor: "#5e6573" }}
+                              style={{ backgroundColor: "#5f5f5f" }}
                             />
                           </div>
                         </div>
@@ -347,38 +347,38 @@ export function SettingsDialog({
                       <div className="h-16 w-full rounded-[6px] overflow-hidden flex border border-border">
                         <div
                           className="w-1/2 h-full p-1.5 flex flex-col justify-end"
-                          style={{ backgroundColor: "#e8eaee" }}
+                          style={{ backgroundColor: "#f3f3f3" }}
                         >
                           <div
                             className="h-9 w-full rounded-l-[4px] p-1 flex flex-col justify-center gap-1 shadow-xs"
-                            style={{ backgroundColor: "#fcfcfb" }}
+                            style={{ backgroundColor: "#ffffff" }}
                           >
                             <div
                               className="h-1 w-5 rounded-full"
-                              style={{ backgroundColor: "#15181e" }}
+                              style={{ backgroundColor: "#000000" }}
                             />
                             <div
                               className="h-1 w-6 rounded-full"
-                              style={{ backgroundColor: "#979eaa" }}
+                              style={{ backgroundColor: "#a3a3a3" }}
                             />
                           </div>
                         </div>
                         <div className="dark w-1/2 h-full">
                           <div
                             className="w-full h-full p-1.5 flex flex-col justify-end"
-                            style={{ backgroundColor: "#0e0f13" }}
+                            style={{ backgroundColor: "#000000" }}
                           >
                             <div
                               className="h-9 w-full rounded-r-[4px] p-1 flex flex-col justify-center gap-1 shadow-xs"
-                              style={{ backgroundColor: "#17191e" }}
+                              style={{ backgroundColor: "#161616" }}
                             >
                               <div
                                 className="h-1 w-5 rounded-full"
-                                style={{ backgroundColor: "#ecedef" }}
+                                style={{ backgroundColor: "#ffffff" }}
                               />
                               <div
                                 className="h-1 w-6 rounded-full"
-                                style={{ backgroundColor: "#5e6573" }}
+                                style={{ backgroundColor: "#5f5f5f" }}
                               />
                             </div>
                           </div>

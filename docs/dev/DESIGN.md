@@ -4,42 +4,41 @@ Every UI task follows this file. If a brief and this file disagree, the brief wi
 
 There are two looks:
 
-- **Desktop app** (`apps/desktop`): "Ink and highlighter", redesigned 2026-10-18. Its section comes first.
+- **Desktop app** (`apps/desktop`): black and white, the same look as Lagoon Music and Lagoon Movies, since 2026-12-31. Its section comes first.
 - **Web app and extension** (`apps/web`, `apps/extension`): the original archive look, under "Web app and extension" below. Don't change them to the desktop look until the owner asks.
 
-# Desktop app: ink and highlighter
+# Desktop app: black and white
 
 ## Idea
 
-A researcher's desk. The window is the **desk** (cool grey with a faint paper grain); the content is a **sheet** of paper lying on it (rounded, slightly raised). Everything is written in **ink** (near-black in light mode, near-white in dark). There is one colour of its own: the **highlighter**, a yellow marker stroke that means "this is where you are" or "this is what you marked". Source types keep their own colours (below); they are the only other colours on screen.
-
-The one memorable element is the **highlighted heading**: the open group's name, set large in Newsreader, with a highlighter stroke swept in behind it from the left when the group opens. The open group in the sidebar gets the same stroke, smaller. Don't put the stroke anywhere else except highlights in the reader and the unsaved count; that would cheapen it.
+Plain black and white. Dark is a black page with white text and Lagoon's neutral greys; light is the same thing turned around. White (black in light) marks the one main action. Whatever is open or chosen gets a grey fill. There is no accent colour: the owner found the earlier blue-greys, yellow highlighter and coloured source icons bad. Colour comes only from pictures inside sources, from red for deleting and errors, and from the reader's Sepia page when someone picks it.
 
 ## Tokens
 
-All tokens live in `apps/desktop/src/index.css` and are Tailwind colours (`bg-desk`, `text-muted-foreground`, `bg-marker-soft`, …). Never write raw hex values in components; never use Tailwind's palette colours (`amber-500`, `emerald-600`, `gray-*`, `black/40`).
+All tokens live in `apps/desktop/src/index.css` and are Tailwind colours (`bg-desk`, `text-muted-foreground`, `bg-marker-soft`, …). Every grey is neutral (equal red, green and blue). Never write raw hex values in components; never use Tailwind's palette colours (`amber-500`, `emerald-600`, `gray-*`, `black/40`).
 
-| Token                                       | Light                             | Dark                              | Use                                                 |
-| ------------------------------------------- | --------------------------------- | --------------------------------- | --------------------------------------------------- |
-| `--desk`                                    | `#E8EAEE`                         | `#0E0F13`                         | Window background and sidebar                       |
-| `--background`                              | `#FCFCFB`                         | `#17191E`                         | The sheet (main content)                            |
-| `--card` / `--popover`                      | `#FFFFFF`                         | `#1C1E24`                         | Dialogs, menus, raised panels                       |
-| `--foreground`                              | `#15181E`                         | `#ECEDEF`                         | Ink: text                                           |
-| `--primary` / `--primary-foreground`        | ink / paper                       | ink / paper                       | The one main action in a view ("Add links", "Save") |
-| `--muted`                                   | `#F1F2F5`                         | `#22252C`                         | Hover fills, search field, count chips              |
-| `--accent`                                  | `#EAECF0`                         | `#272A32`                         | Keyboard-focused or selected row                    |
-| `--muted-foreground`                        | `#5E6573`                         | `#979EAA`                         | Secondary text, metadata                            |
-| `--border` / `--border-strong`              | `#E1E4EA` / `#CDD2DA`             | `#2A2E36` / `#3A3F49`             | Hairlines / outline buttons, strong dividers        |
-| `--input`                                   | `#D9DDE4`                         | `#343842`                         | Input borders                                       |
-| `--marker`                                  | `#F7E35A`                         | `#B9A332`                         | The highlighter stroke (`.marker` class only)       |
-| `--marker-soft`                             | `#FBF1B0`                         | `#3A361D`                         | Text selection, ticked rows, highlight backgrounds  |
-| `--marker-strong` (+ `-foreground`)         | `#F5DC3C`                         | `#EAD34B`                         | Solid marker chips (unsaved count), the logo's fold |
-| `--destructive` / `--warning` / `--success` | `#C2362B` / `#B25E09` / `#2F8A57` | `#F0857A` / `#F2A65A` / `#6CC794` | Delete and errors / warnings / saved                |
-| `--ring`                                    | ink                               | ink                               | Focus outline                                       |
-| `--sidebar-accent`                          | white 72%                         | white 6%                          | Hover and selected rows on the desk (sidebar)       |
-| `--overlay`                                 | ink 32%                           | black 56%                         | Behind dialogs and the sliding sidebar              |
+| Token                                | Light                 | Dark                  | Use                                                       |
+| ------------------------------------ | --------------------- | --------------------- | --------------------------------------------------------- |
+| `--desk`                             | `#F3F3F3`             | `#000000`             | Window background and sidebar                             |
+| `--background`                       | `#FFFFFF`             | `#000000`             | The sheet (main content)                                  |
+| `--card` / `--popover`               | `#FFFFFF`             | `#161616`             | Dialogs, menus, raised panels                             |
+| `--foreground`                       | `#000000`             | `#FFFFFF`             | Text                                                      |
+| `--primary` / `--primary-foreground` | black / white         | white / black         | The one main action in a view ("Add links", "Save")       |
+| `--muted`                            | `#F3F3F3`             | `#1C1C1C`             | Hover fills, search field, count chips                    |
+| `--accent`                           | `#E8E8E8`             | `#242424`             | Keyboard-focused or selected row                          |
+| `--sidebar-accent`                   | `#E4E4E4`             | `#242424`             | Hover and the open group in the sidebar                   |
+| `--muted-foreground`                 | `#5F5F5F`             | `#A3A3A3`             | Secondary text, metadata                                  |
+| `--border` / `--border-strong`       | `#E4E4E4` / `#CCCCCC` | `#242424` / `#3D3D3D` | Hairlines / outline buttons, strong dividers              |
+| `--input`                            | `#D6D6D6`             | `#333333`             | Input borders                                             |
+| `--marker-soft`                      | `#E2E2E2`             | `#333333`             | Highlights, text selection, ticked rows                   |
+| `--marker`                           | `#C4C4C4`             | `#5C5C5C`             | A highlight's bottom edge, find matches                   |
+| `--marker-strong` (+ `-foreground`)  | black / white         | white / black         | The current find match; always set both, or text vanishes |
+| `--destructive`                      | `#C2362B`             | `#FF8A80`             | Delete and errors                                         |
+| `--success` / `--warning`            | black / `#5F5F5F`     | white / `#A3A3A3`     | Statuses; the icon beside them says which                 |
+| `--ring`                             | black                 | white                 | Focus outline                                             |
+| `--overlay`                          | black 32%             | black 72%             | Behind dialogs and the sliding sidebar                    |
 
-Source-type colours are the same values as the web app's (table under "Web app and extension"), plus `--source-wikipedia` (`#3F4A5A` / `#C3CAD4`). A source type is shown as a **tile**: a 28–32px rounded square (radius 8px) filled with the source colour at 12% (`color-mix(in oklab, <colour> 12%, transparent)`), its lucide icon in the source colour, always next to the source name in text somewhere on the row. `getSourceKind()` in `features/items/source-kinds.tsx` gives the colour.
+A source type is shown as a **tile** (`SourceTile`): a 28–32px rounded square (radius 8px) filled with 10% of the text colour, its lucide icon in the text colour, always next to the source name in text somewhere on the row. The icon and the name tell types apart.
 
 ## Type
 
@@ -69,7 +68,7 @@ desk ─────────────────────────
 │ [logo] Sourcefold   ⌘K [⇤] │ ┌ sheet (radius 14, shadow-sheet) ───────────────┐ │
 │ [ Cars             ⌄ ]     │ │ Cars / Engines / Turbocharging   [⌕ Search /] (●Saved) [+ Add links A] │
 │ Groups               +     │ ├────────────────────────────────────────────────┤ │
-│ › Engines           14     │ │  Turbocharging              ← Newsreader 40, marker │
+│ › Engines           14     │ │  Turbocharging              ← Newsreader 40 │
 │ ⌄ ▔Turbocharging▔    6     │ │  2 subgroups, 6 sources        [New subgroup] [Add image] [New note] │
 │     Lag and boost    3     │ │  Sources 6   Highlights 14                       │ │
 │                            │ │  [tile] Title in Newsreader            YouTube  Oct 17 ✓ │
@@ -82,7 +81,7 @@ desk ─────────────────────────
 - **Top bar** (`features/shell/TopBar.tsx`, 52px, `@container/topbar`): sidebar button when hidden, breadcrumb (project / ancestors / group in ink), search field, Drive status (`DriveSyncStatus`), **Add links** (ink). Labels drop to icons as it narrows.
 - **Group view:** padding 36px (20px when narrow). Heading, counts and actions, tabs, then rows. Content is left-aligned; numbers right-aligned in their column.
 - **Rows** (sources, subgroups, highlights, search results): no divider lines and no cards. Each row is a 52–56px rounded (10px) band that bleeds 10px past the text column (`-mx-2.5 px-2.5`); hover `bg-muted`, keyboard focus `bg-accent` plus a 2px ink bar on the left edge, ticked `bg-marker-soft`. Row actions (three dots) appear on hover and focus. Columns, narrowest last to go: tile, title (+ one muted line under it when there's real data: author, site, channel, duration), source name, date, status. Below 560px sheet width hide source name; below 440px hide the date.
-- **Sidebar rows:** 30px, radius 8px, indent 14px per level, chevron 14px. Hover `bg-sidebar-accent`; open group `bg-sidebar-accent shadow-raised` with the group name in `.marker`; count right-aligned, muted, tabular.
+- **Sidebar rows:** 30px, radius 8px, indent 14px per level, chevron 14px. Hover `bg-sidebar-accent`; open group `bg-sidebar-accent shadow-raised` with its name in weight 500; count right-aligned, muted, tabular.
 
 ## Reader
 
@@ -92,13 +91,13 @@ The reader (`features/reader/`) is the one place the user styles the text. Its s
 - **Size** 14–28px (default 19), **line spacing** 1.45 / 1.65 / 1.85, **width** 50–120 characters (`ch` of the chosen font, default 70) or Fill. Spacing inside the text is in `em`, so it grows with the size.
 - **Layout:** three columns, contents | text | footnotes (`.reader-layout`). The side columns share what the text leaves; the contents show when the left column is at least 180px wide, footnotes when the right one is at least 200px. With Fill, the contents get 220px from a 1100px sheet and footnotes 260px from 1400px.
 - **Page colours:** Match the app, Paper (the light tokens), Sepia, Dark (the dark tokens), Black. They are classes on the reader sheet (`theme-light`, `theme-sepia`, `dark`, `theme-black` in `index.css`) that redefine the tokens for the reader only. Sepia is paper `#F6EFE2` with ink `#3B2F23`; Black is `#000000` with ink `#D6D6D6` for OLED screens. Use them nowhere else.
-- **Progress** is a 2px ink line (60%) along the toolbar's bottom edge; the section you're in has `bg-marker-soft` in the contents (the reader is allowed the highlighter).
+- **Progress** is a 2px ink line (60%) along the toolbar's bottom edge; the section you're in has `bg-marker-soft` in the contents (the same grey as a highlight).
 - **Focus** hides the toolbar and margins and makes the window full screen. The toolbar comes back when the mouse reaches the top edge. Nothing in the reader moves on scroll.
 
 ## Shape and depth
 
 - Radius: key hints 5px; small buttons, inputs, sidebar rows 8–9px; list rows and menus' items 8–10px; menus and popovers 12px; the sheet 14px; dialogs and the sliding sidebar 16px. Inner radius = outer radius minus padding.
-- Shadows (all tinted with ink, defined once): `shadow-raised` (hairline + 1px: buttons, chips, tiles), `shadow-sheet` (the sheet), `shadow-float` (dialogs, menus, toasts, sliding sidebar). Nothing else has a shadow. Outline buttons draw their border with an inset shadow (`--border-strong`).
+- Shadows (black, defined once; in dark they are mostly a grey hairline): `shadow-raised` (hairline + 1px: buttons, chips, tiles), `shadow-sheet` (the sheet), `shadow-float` (dialogs, menus, toasts, sliding sidebar). Nothing else has a shadow. Outline buttons draw their border with an inset shadow (`--border-strong`).
 - Borders are 1px `--border`, used for the top bar, tabs and section rules only.
 
 ## Motion
@@ -106,21 +105,21 @@ The reader (`features/reader/`) is the one place the user styles the text. Its s
 The app uses `motion` (`motion/react`) and CSS keyframes from `index.css`. `MotionConfig reducedMotion="user"` wraps the app and a CSS rule shortens everything under `prefers-reduced-motion`.
 
 - Curves: `--ease-spring` `cubic-bezier(0.32, 0.72, 0, 1)` for things that move (dialogs, drawers, menus), `--ease-out` `cubic-bezier(0.16, 1, 0.3, 1)` for fades. Never `linear` (except spinners and shimmer) or plain `ease-in-out`.
-- Durations: 100–160ms for hovers and presses, 180–260ms for menus and dialogs, 300–340ms for the sidebar and the reader, 640ms for the heading's highlighter sweep.
-- What moves: dialogs rise 10px and scale from 97% (exit faster); menus scale from their corner; the sidebar slides; buttons press to 97% (`motion-safe:active:scale-[0.97]`); chevrons rotate; tree branches expand by height; the active tab's underline and the open sidebar row's pill slide between items (`layoutId`); rows of a newly opened group rise in with a 20ms stagger (first 12 rows only); the heading's stroke sweeps (`.marker.marker-sweep`, re-keyed per group); the "Saved to Drive" dot pings twice.
-- What never moves: anything on scroll, hover lifts, looping decoration, blur on scrolling content. Animate only `transform` and `opacity` (the marker sweep animates `background-size` on one element, which is fine).
+- Durations: 100–160ms for hovers and presses, 180–260ms for menus and dialogs, 300–340ms for the sidebar and the reader.
+- What moves: dialogs rise 10px and scale from 97% (exit faster); menus scale from their corner; the sidebar slides; buttons press to 97% (`motion-safe:active:scale-[0.97]`); chevrons rotate; tree branches expand by height; the active tab's underline and the open sidebar row's pill slide between items (`layoutId`); rows of a newly opened group rise in with a 20ms stagger (first 12 rows only); the "Saved to Drive" dot pings twice.
+- What never moves: anything on scroll, hover lifts, looping decoration, blur on scrolling content. Animate only `transform` and `opacity`.
 
 ## Components
 
 Use the primitives in `apps/desktop/src/components/ui/`; don't restyle them per use.
 
-- `Button`: `default` (ink, the main action), `outline`, `ghost`, `secondary`, `destructive`, `link`, `marker` (rare). Sizes `sm` (32px), `default` (36px), `lg` (40px), `icon` (32px), `icon-sm` (28px). Put a `Kbd` inside for the shortcut.
+- `Button`: `default` (ink, the main action), `outline`, `ghost`, `secondary`, `destructive`, `link`. Sizes `sm` (32px), `default` (36px), `lg` (40px), `icon` (32px), `icon-sm` (28px). Put a `Kbd` inside for the shortcut.
 - `Input`: 36px, radius 9px. Textareas copy its classes.
 - `Kbd`: key hints. Inside an ink button it turns translucent by itself.
 - `Dialog*`: animated, Esc stack and focus trap built in. Title in Newsreader. Footer has no rule; the main action is last (rightmost) and uses `default` or `destructive`.
 - `DropdownMenu*`: animated. Items are 32px with an icon on the left (muted) and an optional `Kbd` on the right.
 - `EmptyState`: icon in a little stack of cards, serif title, one sentence, the next action. Use it for every empty or "nothing found" view; `compact` inside panels.
-- `Logo`: the ink tile with the folded S and its highlighted middle fold.
+- `Logo`: the black tile with the folded S in white and its middle fold in grey. After changing `app-icon.svg`, run `npx tauri icon app-icon.svg`.
 - Loading: `.skeleton` blocks shaped like the rows they replace, not spinners, for lists. Spinners (`Loader2`, `motion-safe:animate-spin`) only inside buttons and status chips.
 - Icons: lucide, stroke 1.75 (set globally), `size-4` in buttons and rows, `size-3.5` in dense menus.
 

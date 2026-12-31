@@ -826,7 +826,7 @@ export function App() {
             <motion.aside
               key="sidebar-drawer"
               aria-label="Projects and groups"
-              className="desk-grain fixed inset-y-2 left-2 z-40 w-[288px] max-w-[calc(100vw-48px)] select-none overflow-hidden rounded-[16px] shadow-float"
+              className="bg-desk fixed inset-y-2 left-2 z-40 w-[288px] max-w-[calc(100vw-48px)] select-none overflow-hidden rounded-[16px] shadow-float"
               initial={{ x: "-110%" }}
               animate={{ x: 0 }}
               exit={{ x: "-110%" }}

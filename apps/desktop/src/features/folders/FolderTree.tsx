@@ -984,7 +984,7 @@ function TreeNodeItem({
           />
         ) : (
           <span className="relative z-10 min-w-0 flex-1 truncate text-left text-[13px] leading-none text-foreground">
-            {isSelected ? <span className="marker font-medium">{node.name}</span> : node.name}
+            {isSelected ? <span className="font-medium">{node.name}</span> : node.name}
           </span>
         )}
 

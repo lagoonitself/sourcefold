@@ -294,8 +294,7 @@
 }
 
 /*
- * Highlights render as --marker-soft with a slightly stronger bottom edge (like a real highlighter;
- * in dark mode --marker-soft with light text).
+ * Highlights render as --marker-soft, a grey fill, with a stronger bottom edge.
  */
 .reader-prose mark.reader-highlight {
   background-color: var(--marker-soft);
@@ -320,6 +319,7 @@
 .reader-prose mark.reader-highlight.is-flash,
 .reader-prose img.reader-image-highlight.is-flash {
   background-color: var(--marker-strong);
+  color: var(--marker-strong-foreground);
 }
 
 @media (prefers-reduced-motion: no-preference) {

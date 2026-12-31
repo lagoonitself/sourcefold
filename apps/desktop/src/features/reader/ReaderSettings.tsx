@@ -57,7 +57,7 @@ function Segmented<T extends string>({
           className={cn(
             "h-7 flex-1 cursor-pointer rounded-[7px] px-2 text-[12.5px] font-medium transition-colors duration-100",
             value === option.id
-              ? "bg-background text-foreground shadow-raised"
+              ? "bg-background text-foreground shadow-raised dark:bg-input"
               : "text-muted-foreground hover:text-foreground",
           )}
         >

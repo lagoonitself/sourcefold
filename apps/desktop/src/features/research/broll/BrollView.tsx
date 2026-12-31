@@ -86,7 +86,7 @@ export function BrollView({ project, data }: BrollViewProps) {
               disabled={clips.length === 0}
             >
               {copied ? (
-                <Check className="size-3.5 text-green-600" aria-hidden="true" />
+                <Check className="size-3.5 text-success" aria-hidden="true" />
               ) : (
                 <Copy className="size-3.5" aria-hidden="true" />
               )}

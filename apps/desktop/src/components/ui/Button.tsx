@@ -4,9 +4,9 @@ import { cn } from "@/lib/utils";
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   /**
    * default: ink, the one main action in a view. outline: secondary actions. ghost: quiet actions
-   * in toolbars and rows. secondary: a filled quiet button. marker: the highlighter, used sparingly.
+   * in toolbars and rows. secondary: a filled quiet button.
    */
-  variant?: "default" | "destructive" | "outline" | "secondary" | "ghost" | "link" | "marker";
+  variant?: "default" | "destructive" | "outline" | "secondary" | "ghost" | "link";
   size?: "default" | "sm" | "lg" | "icon" | "icon-sm";
 }
 
@@ -32,8 +32,6 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
             "text-foreground hover:bg-muted": variant === "ghost",
             "h-auto px-0 text-foreground underline decoration-border-strong underline-offset-4 hover:decoration-foreground":
               variant === "link",
-            "bg-marker-strong text-marker-strong-foreground shadow-raised hover:brightness-[1.04]":
-              variant === "marker",
             "h-9 rounded-[9px] px-3.5 text-[13.5px]": size === "default" && variant !== "link",
             "h-8 rounded-[8px] px-2.5 text-[13px]": size === "sm" && variant !== "link",
             "h-10 rounded-[10px] px-5 text-[14px]": size === "lg" && variant !== "link",

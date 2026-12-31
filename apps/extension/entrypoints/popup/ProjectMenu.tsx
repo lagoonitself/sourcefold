@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
-import { Check, ChevronsUpDown, Plus, Search } from "lucide-react";
+import React, { useEffect, useRef, useState, type ReactNode } from "react";
+import { Check, ChevronDown, Plus, Search } from "lucide-react";
 import type { ProjectSection } from "../../lib/folder-tree";
 
 interface ProjectMenuProps {
@@ -8,17 +8,20 @@ interface ProjectMenuProps {
   disabled?: boolean;
   onSelect: (projectId: string) => void;
   onCreate: (name: string) => Promise<boolean>;
+  /** The project's groups. The list of projects takes their place while it is open. */
+  children: ReactNode;
 }
 
 const FILTER_FROM = 7;
 
-/** The open project, with a menu to switch to another one or start a new one. */
+/** The open project and its groups. Its name opens the projects, to switch or start a new one. */
 export function ProjectMenu({
   sections,
   currentId,
   disabled,
   onSelect,
   onCreate,
+  children,
 }: ProjectMenuProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -26,7 +29,7 @@ export function ProjectMenu({
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const firstFieldRef = useRef<HTMLInputElement>(null);
@@ -117,7 +120,7 @@ export function ProjectMenu({
   };
 
   return (
-    <div className="project-menu" ref={rootRef}>
+    <section className="destination" ref={rootRef}>
       <button
         ref={triggerRef}
         type="button"
@@ -129,14 +132,16 @@ export function ProjectMenu({
         title="Switch project"
       >
         <span className="project-trigger-name">{current?.project.name ?? "Choose a project"}</span>
-        <ChevronsUpDown size={14} aria-hidden="true" />
+        <ChevronDown size={16} aria-hidden="true" />
       </button>
 
-      {open && (
-        <div className="menu" onKeyDown={onMenuKeyDown}>
+      {!open ? (
+        children
+      ) : (
+        <div className="projects" onKeyDown={onMenuKeyDown}>
           {showFilter && !creating && (
-            <div className="menu-filter">
-              <Search size={14} aria-hidden="true" />
+            <div className="find">
+              <Search size={15} aria-hidden="true" />
               <input
                 ref={firstFieldRef}
                 type="text"
@@ -150,17 +155,10 @@ export function ProjectMenu({
               />
             </div>
           )}
-
           {!creating && (
-            <div
-              ref={listRef}
-              className="menu-list"
-              role="listbox"
-              aria-label="Projects"
-              tabIndex={-1}
-            >
+            <div ref={listRef} className="rows" role="listbox" aria-label="Projects" tabIndex={-1}>
               {visible.length === 0 ? (
-                <p className="menu-empty">No projects match “{query.trim()}”.</p>
+                <p className="empty">No projects match “{query.trim()}”.</p>
               ) : (
                 visible.map((section, index) => {
                   const isCurrent = section.project.id === currentId;
@@ -172,15 +170,13 @@ export function ProjectMenu({
                       aria-selected={isCurrent}
                       data-index={index}
                       tabIndex={-1}
-                      className={`menu-item${index === highlighted ? " is-highlighted" : ""}`}
+                      className={`row row-main${index === highlighted ? " is-selected" : ""}`}
                       onMouseEnter={() => setHighlighted(index)}
                       onClick={() => choose(section.project.id)}
                     >
-                      <span className="menu-item-check">
-                        {isCurrent && <Check size={14} aria-hidden="true" />}
-                      </span>
-                      <span className="menu-item-name">{section.project.name}</span>
-                      <span className="menu-item-meta">
+                      <span className="row-name">{section.project.name}</span>
+                      {isCurrent && <Check size={15} aria-hidden="true" className="row-saved" />}
+                      <span className="row-count">
                         {section.groups.length === 1
                           ? "1 group"
                           : `${section.groups.length} groups`}
@@ -191,44 +187,34 @@ export function ProjectMenu({
               )}
             </div>
           )}
-
-          <div className="menu-footer">
-            {creating ? (
-              <div className="inline-create">
-                <input
-                  ref={firstFieldRef}
-                  type="text"
-                  className="input-field input-sm"
-                  value={newName}
-                  placeholder="Project name, for example the video title"
-                  aria-label="Project name"
-                  onChange={(e) => setNewName(e.target.value)}
-                  autoFocus
-                />
-                <button
-                  type="button"
-                  className="btn-primary btn-sm"
-                  onClick={() => void submitNew()}
-                  disabled={!newName.trim() || busy}
-                >
-                  {busy ? "Creating…" : "Create"}
-                </button>
-              </div>
-            ) : (
+          {creating ? (
+            <div className="inline-create">
+              <input
+                type="text"
+                className="input-field"
+                value={newName}
+                placeholder="Project name"
+                aria-label="Project name"
+                onChange={(e) => setNewName(e.target.value)}
+                autoFocus
+              />
               <button
                 type="button"
-                className="menu-item menu-item-action"
-                onClick={() => setCreating(true)}
+                className="btn-primary"
+                onClick={() => void submitNew()}
+                disabled={!newName.trim() || busy}
               >
-                <span className="menu-item-check">
-                  <Plus size={14} aria-hidden="true" />
-                </span>
-                <span className="menu-item-name">New project</span>
+                {busy ? "Creating…" : "Create"}
               </button>
-            )}
-          </div>
+            </div>
+          ) : (
+            <button type="button" className="row row-main" onClick={() => setCreating(true)}>
+              <Plus size={16} aria-hidden="true" />
+              <span className="row-name">New project</span>
+            </button>
+          )}
         </div>
       )}
-    </div>
+    </section>
   );
 }

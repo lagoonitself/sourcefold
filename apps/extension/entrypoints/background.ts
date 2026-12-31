@@ -7,9 +7,10 @@ import { getPendingPdf } from "../lib/pending-pdf";
 import { resolveTarget } from "../lib/target";
 import { findShelfLink, refreshShelfIndex, SHELF_INDEX_KEY } from "../lib/shelf";
 
-const SUCCESS_COLOR = "#1F5E4E";
-const ERROR_COLOR = "#B42318";
-const SHELF_INK_COLOR = "#1C2533";
+// The browser picks black or white badge text to suit each color.
+const SUCCESS_COLOR = "#FFFFFF";
+const ERROR_COLOR = "#C2362B";
+const SHELF_COLOR = "#FFFFFF";
 const BADGE_CLEAR_ALARM = "sourcefold-clear-badge";
 
 interface Badge {
@@ -23,7 +24,7 @@ let shownBadge: Badge | null = null;
 // Tabs whose tab-specific badge we have written. Each one mirrors the badge above (or the shelf
 // note dot on the active tab), so the existing badge wins on every tab.
 const badgedTabs = new Set<number>();
-const SHELF_NOTE_BADGE: Badge = { text: "•", color: SHELF_INK_COLOR };
+const SHELF_NOTE_BADGE: Badge = { text: "•", color: SHELF_COLOR };
 
 async function showSuccessBadge(ms = 3000) {
   await browser.action.setBadgeBackgroundColor({ color: SUCCESS_COLOR });

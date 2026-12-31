@@ -7,6 +7,7 @@ Each release's downloads are on the [releases page](https://github.com/lagoonits
 ### Looks
 
 - The desktop app is black and white, like Lagoon Music and Lagoon Movies. The yellow highlighter, the blue greys and the coloured source icons are gone, in dark and in light, and the app icon matches.
+- The browser extension is redesigned to match. The page and its icon come first, groups are a plain list, and pointing at any group shows a Save button, so saving anywhere is one click. The page's icon flies into the group when it's saved.
 
 ### Faster
 

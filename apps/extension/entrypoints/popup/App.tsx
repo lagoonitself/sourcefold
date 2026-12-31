@@ -1,14 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { browser } from "wxt/browser";
 import { xStatusId } from "@sourcefold/core";
-import {
-  Check,
-  CircleAlert,
-  CornerDownLeft,
-  HardDrive,
-  LoaderCircle,
-  Settings,
-} from "lucide-react";
+import { Check, CircleAlert, CornerDownLeft, LoaderCircle, Settings } from "lucide-react";
 import {
   listFolders,
   createFolder,
@@ -41,10 +34,12 @@ import {
   writePopupCache,
   type TargetSnapshot,
 } from "../../lib/popup-cache";
-import { SourceIcon, sourceColor } from "./SourceMark";
+import { PageTile } from "./SourceMark";
+import { flyIntoGroup } from "./fly";
 import { ProjectMenu } from "./ProjectMenu";
 import { GroupList, type VisibleGroup } from "./GroupList";
 import { ThreadPicker } from "./ThreadPicker";
+import { shelfBlockReason } from "../../lib/shelf";
 import { enrichXPostsMedia } from "../../lib/x/media";
 import { ShelfNote, ShelfSaveRow } from "./ShelfPanel";
 
@@ -56,6 +51,7 @@ interface PageInfo {
   url: string;
   title: string;
   kind: PageKind | null;
+  favicon?: string;
 }
 
 interface Place {
@@ -93,15 +89,6 @@ function visibleGroupsOf(
     .map((item) => ({ item, level: 0, hint: hintOf(item) }));
 }
 
-function TargetBadge({ target }: { target: TargetSnapshot }) {
-  return (
-    <span className="target-badge" title={target.displayLabel}>
-      <HardDrive size={13} aria-hidden="true" />
-      <span>This computer</span>
-    </span>
-  );
-}
-
 export default function App() {
   const [page, setPage] = useState<PageInfo | null>(null);
   const [pageNote, setPageNote] = useState<string | null>(null);
@@ -135,6 +122,7 @@ export default function App() {
   /** The group of a PDF save that allowing the site interrupted; see `pending-pdf.ts`. */
   const interruptedRef = useRef<string | null>(null);
   const busyRef = useRef(false);
+  const tileRef = useRef<HTMLSpanElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   const keyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
 
@@ -294,7 +282,7 @@ export default function App() {
         if (pending.url === url) interruptedRef.current = pending.groupId;
         void clearPendingPdf();
       }
-      setPage({ tabId: tab?.id ?? null, url, title, kind });
+      setPage({ tabId: tab?.id ?? null, url, title, kind, favicon: tab?.favIconUrl });
       if (!kind) setUnsupported(true);
       else if (kind !== "grokipedia" && tab?.id != null) {
         void getCapture({ tabId: tab.id, url, title, kind });
@@ -458,6 +446,7 @@ export default function App() {
       const done = (item: { folder_id: string }, warning?: string) => {
         setSavedGroupIds((prev) => new Set(prev).add(item.folder_id));
         setJustSavedId(item.folder_id);
+        flyIntoGroup(tileRef.current, item.folder_id);
         applyFolders(
           foldersRef.current.map((f) =>
             f.id === item.folder_id ? { ...f, item_count: (f.item_count ?? 0) + 1 } : f,
@@ -556,7 +545,10 @@ export default function App() {
         const holder = err.folderId ?? groupId;
         setSavedGroupIds((prev) => new Set(prev).add(holder));
         // Another group of the project has it: say which, since the Save button can't.
-        if (holder !== groupId) setResult({ tone: "warning", text: err.message });
+        if (holder !== groupId) {
+          // A group's name may end in a full stop of its own.
+          setResult({ tone: "warning", text: err.message.replace(/([^.])\.\.$/, "$1.") });
+        }
         return;
       }
       setResult({ tone: "error", text: errorText(err, "Couldn't save this page.") });
@@ -639,7 +631,7 @@ export default function App() {
       window.close();
       return;
     }
-    if (blocker || booting || (inText && !inFilter)) return;
+    if (blocker || booting || unsupported || (inText && !inFilter)) return;
 
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -696,12 +688,12 @@ export default function App() {
       );
     }
     if (isAlreadySaved && selectedGroup) {
+      const justSaved = justSavedId === selectedGroup.id;
       return (
         <>
-          <Check size={16} aria-hidden="true" />
+          <Check size={17} aria-hidden="true" className={justSaved ? "check-draw" : undefined} />
           <span className="btn-save-text">
-            {justSavedId === selectedGroup.id ? "Saved to" : "Already saved in"}{" "}
-            {selectedGroup.name}
+            {justSaved ? "Saved to" : "Already saved in"} {selectedGroup.name}
           </span>
         </>
       );
@@ -717,65 +709,49 @@ export default function App() {
     );
   };
 
-  const kindLabel = unsupported ? null : page?.kind ? pageKindLabel(page.kind) : "Web page";
+  const pageUrl = page?.url ?? "";
+  const pageTitle = page?.title ?? "";
+  const canShelve = shelfBlockReason(pageUrl) === null;
+  const where = page
+    ? [
+        unsupported ? null : page.kind ? pageKindLabel(page.kind) : "Web page",
+        hostLabel(page.url) || null,
+      ]
+        .filter(Boolean)
+        .join(", ")
+    : "";
 
-  return (
-    <div className="popup">
-      <header className="popup-header">
-        <div className="brand">
-          <img src="/icon/32.png" alt="" width={18} height={18} />
-          <span>Sourcefold</span>
-        </div>
-        <div className="popup-header-end">
-          {target && !blocker && <TargetBadge target={target} />}
-          <button
-            type="button"
-            className="btn-icon"
-            onClick={openSettings}
-            title="Options"
-            aria-label="Options"
-          >
-            <Settings size={16} aria-hidden="true" />
-          </button>
-        </div>
-      </header>
+  const resultLine = result && (
+    <p className={`result result-${result.tone}`} role="status">
+      <CircleAlert size={14} aria-hidden="true" />
+      <span>{result.text}</span>
+    </p>
+  );
 
-      {page && (
-        <section
-          className="page"
-          style={{ "--mark": sourceColor(unsupported ? null : page.kind) } as React.CSSProperties}
-        >
-          <div className="page-meta">
-            {!unsupported && <SourceIcon kind={page.kind} />}
-            {kindLabel && <span className="page-kind">{kindLabel}</span>}
-            {hostLabel(page.url) && <span className="page-host">{hostLabel(page.url)}</span>}
-          </div>
-          <h1 className="page-title" title={page.title}>
-            {page.title}
-          </h1>
-          {unsupported ? (
-            <p className="page-note">{CANNOT_SAVE_MESSAGE}</p>
-          ) : (
-            pageNote && (
-              <p className="page-note page-note-warning">
-                <CircleAlert size={13} aria-hidden="true" />
-                <span>{pageNote}</span>
-              </p>
-            )
-          )}
-        </section>
-      )}
-
-      {blocker ? (
-        renderBlocker(blocker)
-      ) : booting ? (
-        <div className="skeleton" aria-label="Loading your projects">
+  const body = () => {
+    if (blocker) return renderBlocker(blocker);
+    if (unsupported) {
+      return (
+        canShelve && (
+          <footer className="popup-footer">
+            <ShelfSaveRow url={pageUrl} title={pageTitle} />
+            <ShelfNote url={pageUrl} />
+          </footer>
+        )
+      );
+    }
+    if (booting) {
+      return (
+        <div className="skeleton" role="status" aria-label="Loading your projects">
           <div className="skeleton-bar skeleton-short" />
           <div className="skeleton-bar" />
           <div className="skeleton-bar" />
           <div className="skeleton-bar" />
         </div>
-      ) : sections.length === 0 ? (
+      );
+    }
+    if (sections.length === 0) {
+      return (
         <>
           <div className="notice">
             <p>Create your first project to start collecting sources.</p>
@@ -789,97 +765,118 @@ export default function App() {
             >
               <input
                 type="text"
-                className="input-field input-sm"
-                placeholder="Project name, for example the video title"
+                className="input-field"
+                placeholder="Project name"
                 aria-label="Project name"
                 value={newProjectName}
                 onChange={(e) => setNewProjectName(e.target.value)}
                 onKeyDown={(e) => e.stopPropagation()}
               />
-              <button
-                type="submit"
-                className="btn-primary btn-sm"
-                disabled={!newProjectName.trim()}
-              >
-                New project
+              <button type="submit" className="btn-primary" disabled={!newProjectName.trim()}>
+                Create
               </button>
             </form>
-            {result && <p className="result result-error">{result.text}</p>}
+            {resultLine}
           </div>
           <footer className="popup-footer">
-            <ShelfSaveRow url={page?.url ?? ""} title={page?.title ?? ""} />
-            <ShelfNote url={page?.url ?? ""} />
+            <ShelfSaveRow url={pageUrl} title={pageTitle} />
+            <ShelfNote url={pageUrl} />
           </footer>
         </>
-      ) : (
-        <>
-          <section className="destination">
-            <span className="label">Project</span>
-            <ProjectMenu
-              sections={sections}
-              currentId={place.projectId}
-              disabled={saving}
-              onSelect={selectProject}
-              onCreate={createProject}
-            />
-            <span className="label label-spaced">Group</span>
-            <GroupList
+      );
+    }
+    return (
+      <>
+        <ProjectMenu
+          sections={sections}
+          currentId={place.projectId}
+          disabled={saving}
+          onSelect={selectProject}
+          onCreate={createProject}
+        >
+          <GroupList
+            key={place.projectId}
+            groups={visibleGroups}
+            selectedId={place.groupId}
+            savedIds={savedGroupIds}
+            showFilter={showFilter}
+            query={query}
+            onQueryChange={changeQuery}
+            filterRef={filterRef}
+            onSelect={selectGroup}
+            onActivate={(groupId) => {
+              selectGroup(groupId);
+              void handleSave(groupId);
+            }}
+            onCreate={createGroup}
+            selectedName={selectedGroup?.name}
+            disabled={saving}
+            emptyProject={Boolean(section) && section!.groups.length === 0}
+          />
+        </ProjectMenu>
+
+        <footer className="popup-footer">
+          <ShelfSaveRow
+            url={pageUrl}
+            title={pageTitle}
+            save={
+              <button
+                type="button"
+                className={`btn-primary btn-save${isAlreadySaved ? " is-saved" : ""}`}
+                onClick={() => void handleSave()}
+                disabled={saving || isAlreadySaved || !selectedGroup}
+              >
+                {saveLabel()}
+              </button>
+            }
+          />
+          {resultLine}
+          <ShelfNote url={pageUrl} />
+          {page?.kind === "x" && section && (
+            <ThreadPicker
               key={place.projectId}
-              groups={visibleGroups}
-              selectedId={place.groupId}
-              savedIds={savedGroupIds}
-              showFilter={showFilter}
-              query={query}
-              onQueryChange={changeQuery}
-              filterRef={filterRef}
-              onSelect={selectGroup}
-              onActivate={(groupId) => {
-                selectGroup(groupId);
-                void handleSave(groupId);
-              }}
-              onCreate={createGroup}
-              selectedName={selectedGroup?.name}
+              load={loadThreads}
+              add={addToThread}
               disabled={saving}
-              emptyProject={Boolean(section) && section!.groups.length === 0}
             />
-          </section>
+          )}
+        </footer>
+      </>
+    );
+  };
 
-          <footer className="popup-footer">
-            <ShelfSaveRow
-              url={page?.url ?? ""}
-              title={page?.title ?? ""}
-              save={
-                <button
-                  type="button"
-                  className={`btn-primary btn-save${isAlreadySaved ? " is-saved" : ""}`}
-                  onClick={() => void handleSave()}
-                  disabled={saving || isAlreadySaved || unsupported || !selectedGroup}
-                >
-                  {saveLabel()}
-                </button>
-              }
-            />
-
-            {result && (
-              <p className={`result result-${result.tone}`}>
-                <CircleAlert size={14} aria-hidden="true" />
-                <span>{result.text}</span>
-              </p>
-            )}
-
-            <ShelfNote url={page?.url ?? ""} />
-
-            {page?.kind === "x" && !unsupported && section && (
-              <ThreadPicker
-                key={place.projectId}
-                load={loadThreads}
-                add={addToThread}
-                disabled={saving}
-              />
-            )}
-          </footer>
-        </>
+  return (
+    <div className="popup">
+      <header className="page">
+        {page && (
+          <>
+            <PageTile ref={tileRef} kind={unsupported ? null : page.kind} favicon={page.favicon} />
+            <div className="page-text">
+              <h1 className="page-title" title={page.title}>
+                {page.title}
+              </h1>
+              {where && <p className="page-where">{where}</p>}
+              {unsupported && <p className="cannot-save">{CANNOT_SAVE_MESSAGE}</p>}
+            </div>
+          </>
+        )}
+        <button
+          type="button"
+          className="btn-icon"
+          onClick={openSettings}
+          title="Options"
+          aria-label="Options"
+        >
+          <Settings size={16} aria-hidden="true" />
+        </button>
+      </header>
+      {pageNote && !unsupported && !blocker && (
+        <p className="page-note">
+          <CircleAlert size={14} aria-hidden="true" />
+          <span>{pageNote}</span>
+        </p>
       )}
+      {body()}
     </div>
   );
 }

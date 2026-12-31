@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState, type ReactNode } from "react";
 import { browser } from "wxt/browser";
 import { parseShelfTagsText, SHELF_LIMITS, type ShelfLink } from "@sourcefold/core";
-import { BookMarked, Check, LoaderCircle } from "lucide-react";
+import { BookMarked, BookPlus, Check, LoaderCircle } from "lucide-react";
 import {
   addToShelf,
   findShelfLink,
@@ -76,6 +76,7 @@ export function ShelfSaveRow({ url, title, save }: ShelfTarget & { save?: ReactN
     }
   };
 
+  const Shelf = onShelf ? BookMarked : BookPlus;
   const label = busy ? "Shelving…" : onShelf ? "Shelved" : "Shelve";
   const buttonTitle = reason ?? (onShelf ? "On your shelf" : "Add this page to your shelf");
 
@@ -85,17 +86,18 @@ export function ShelfSaveRow({ url, title, save }: ShelfTarget & { save?: ReactN
         {save}
         <button
           type="button"
-          className="btn-outline btn-shelve"
+          className={`btn-outline btn-shelve${onShelf ? " is-on" : ""}`}
           onClick={() => void shelve()}
           disabled={busy || onShelf || reason !== null}
           title={buttonTitle}
+          aria-label={buttonTitle}
         >
           {busy ? (
             <LoaderCircle size={16} className="spin" aria-hidden="true" />
           ) : (
-            <BookMarked size={16} aria-hidden="true" />
+            <Shelf size={18} aria-hidden="true" />
           )}
-          <span>{label}</span>
+          {!save && <span>{label}</span>}
         </button>
       </div>
       {error && <p className="result result-error">{error}</p>}
@@ -166,44 +168,40 @@ function ShelfNoteForm({ link }: { link: ShelfLink }) {
   return (
     <section className="shelf-panel" aria-label="On your shelf">
       <div className="shelf-panel-head">
-        <span className="shelf-panel-title">On your shelf</span>
+        <span>On your shelf</span>
         {saved && (
           <span className="shelf-saved" role="status">
             <Check size={13} aria-hidden="true" />
-            <span>Saved</span>
+            Saved
           </span>
         )}
       </div>
-      <label className="shelf-field">
-        <span className="label">Note</span>
-        <textarea
-          className="input-field shelf-note"
-          rows={2}
-          maxLength={SHELF_LIMITS.note}
-          placeholder="What to remember about this site"
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          onBlur={() => void saveNote()}
-          onKeyDown={onKeyDown}
-        />
-      </label>
-      <label className="shelf-field">
-        <span className="label">Tags</span>
-        <input
-          type="text"
-          className="input-field input-sm"
-          placeholder="Comma separated, for example research, cars"
-          value={tagsText}
-          onChange={(e) => setTagsText(e.target.value)}
-          onBlur={() => void saveTags()}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              void saveTags();
-            }
-          }}
-        />
-      </label>
+      <textarea
+        className="shelf-input"
+        rows={2}
+        maxLength={SHELF_LIMITS.note}
+        placeholder="Note: what to remember about this site"
+        aria-label="Note"
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        onBlur={() => void saveNote()}
+        onKeyDown={onKeyDown}
+      />
+      <input
+        type="text"
+        className="shelf-input"
+        placeholder="Tags, separated by commas"
+        aria-label="Tags"
+        value={tagsText}
+        onChange={(e) => setTagsText(e.target.value)}
+        onBlur={() => void saveTags()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            void saveTags();
+          }
+        }}
+      />
       {error && <p className="result result-error">{error}</p>}
     </section>
   );

@@ -71,9 +71,12 @@ export default function App() {
   return (
     <div className="options-page">
       <div className="options-container">
-        <h1 className="options-title">Sourcefold extension settings</h1>
+        <header className="options-head">
+          <img src="/icon/128.png" alt="" width={48} height={48} />
+          <h1 className="options-title">Sourcefold extension</h1>
+        </header>
 
-        <div className="options-form">
+        <section className="options-section">
           <h2 className="options-section-title">Connection</h2>
           <p className="form-help">
             Everything you save goes to the Sourcefold app on this computer. The app doesn&apos;t
@@ -90,10 +93,10 @@ export default function App() {
             </button>
           </div>
           <StatusLine status={testResult} />
-        </div>
+        </section>
 
         {!import.meta.env.FIREFOX && (
-          <div className="options-section">
+          <section className="options-section">
             <h2 className="options-section-title">Save while the app is closed</h2>
             <p className="form-help">
               The app sets this up when it starts. Use this button if saving only works while the
@@ -110,7 +113,7 @@ export default function App() {
               </button>
             </div>
             <StatusLine status={registerResult} />
-          </div>
+          </section>
         )}
       </div>
     </div>

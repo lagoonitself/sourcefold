@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Check, Folder, FolderOpen, Plus, Search } from "lucide-react";
+import { Check, Plus, Search } from "lucide-react";
 import type { FolderTreeItem } from "../../lib/folder-tree";
 
 export interface VisibleGroup {
@@ -26,7 +26,7 @@ interface GroupListProps {
   emptyProject: boolean;
 }
 
-/** The open project's groups. Click picks one; double-click or Enter saves there. */
+/** The open project's groups. Click picks one; its Save button, a double-click or Enter saves there. */
 export function GroupList({
   groups,
   selectedId,
@@ -73,11 +73,67 @@ export function GroupList({
     if (ok) cancel();
   };
 
+  const field = (
+    <div className="group-create">
+      <div className="inline-create">
+        <input
+          type="text"
+          className="input-field"
+          placeholder={emptyProject ? "Name your first group" : "Group name"}
+          aria-label="Group name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              e.stopPropagation();
+              void submit();
+            } else if (e.key === "Escape" && !emptyProject) {
+              e.preventDefault();
+              e.stopPropagation();
+              cancel();
+            }
+          }}
+          autoFocus
+        />
+        <button
+          type="button"
+          className="btn-primary"
+          onClick={() => void submit()}
+          disabled={!name.trim() || busy}
+        >
+          {busy ? "Creating…" : "Create"}
+        </button>
+      </div>
+      {selectedName && !emptyProject && (
+        <label className="checkbox-label">
+          <input type="checkbox" checked={inside} onChange={(e) => setInside(e.target.checked)} />
+          <span>Inside {selectedName}</span>
+        </label>
+      )}
+    </div>
+  );
+
   return (
     <div className="groups">
-      {showFilter && (
-        <div className="groups-filter">
-          <Search size={14} aria-hidden="true" />
+      {!emptyProject && (
+        <button
+          type="button"
+          className="btn-icon group-new"
+          onClick={() => (creating ? cancel() : setCreating(true))}
+          disabled={disabled}
+          aria-expanded={creating}
+          title={creating ? "Cancel" : "New group"}
+          aria-label={creating ? "Cancel" : "New group"}
+        >
+          <Plus size={18} aria-hidden="true" />
+        </button>
+      )}
+      {creating && field}
+
+      {showFilter && !creating && (
+        <div className="find">
+          <Search size={15} aria-hidden="true" />
           <input
             ref={filterRef}
             type="text"
@@ -91,112 +147,59 @@ export function GroupList({
       )}
 
       {emptyProject ? (
-        <p className="groups-empty">
-          This project has no groups yet. Create a group, for example “Interviews”, then save pages
-          to it.
-        </p>
+        <p className="empty">Pages are saved into groups, for example “Interviews”.</p>
       ) : (
-        <div ref={listRef} className="groups-list" role="listbox" aria-label="Groups">
+        <div ref={listRef} className="rows" role="listbox" aria-label="Groups">
           {groups.length === 0 ? (
-            <p className="groups-empty">No groups match “{query.trim()}”.</p>
+            <p className="empty">No groups match “{query.trim()}”.</p>
           ) : (
             groups.map(({ item, level, hint }) => {
               const selected = item.id === selectedId;
               const saved = savedIds.has(item.id);
-              const Icon = selected ? FolderOpen : Folder;
               return (
-                <button
+                <div
                   key={item.id}
-                  type="button"
-                  role="option"
-                  aria-selected={selected}
-                  tabIndex={-1}
-                  className={`group-row${selected ? " is-selected" : ""}`}
-                  style={{ paddingLeft: 10 + level * 16 }}
-                  onClick={() => onSelect(item.id)}
-                  onDoubleClick={() => onActivate(item.id)}
-                  disabled={disabled}
-                  title={hint ? `${hint} / ${item.name}` : item.name}
+                  role="presentation"
+                  data-group-id={item.id}
+                  className={`row${selected ? " is-selected" : ""}`}
                 >
-                  <Icon size={15} aria-hidden="true" className="group-row-icon" />
-                  <span className="group-row-name">
-                    {hint && <span className="group-row-hint">{hint} / </span>}
-                    {item.name}
-                  </span>
-                  {saved && (
-                    <span className="group-row-saved">
-                      <Check size={12} aria-hidden="true" />
-                      Saved
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    tabIndex={-1}
+                    className="row-main"
+                    style={{ paddingLeft: 12 + level * 16 }}
+                    onClick={() => onSelect(item.id)}
+                    onDoubleClick={() => onActivate(item.id)}
+                    disabled={disabled}
+                    title={hint ? `${hint} / ${item.name}` : item.name}
+                  >
+                    <span className="row-name">
+                      {item.name}
+                      {hint && <span className="row-hint">{hint}</span>}
                     </span>
+                    {saved && <Check size={15} aria-label="Saved here" className="row-saved" />}
+                    {typeof item.itemCount === "number" && (
+                      <span className="row-count">{item.itemCount}</span>
+                    )}
+                  </button>
+                  {!saved && !disabled && (
+                    <button
+                      type="button"
+                      className="row-save"
+                      tabIndex={-1}
+                      onClick={() => onActivate(item.id)}
+                      aria-label={`Save to ${item.name}`}
+                    >
+                      Save
+                    </button>
                   )}
-                  {typeof item.itemCount === "number" && (
-                    <span className="group-row-count">{item.itemCount}</span>
-                  )}
-                </button>
+                </div>
               );
             })
           )}
         </div>
-      )}
-
-      {creating ? (
-        <div className="group-create">
-          <div className="inline-create">
-            <input
-              type="text"
-              className="input-field input-sm"
-              placeholder="Group name"
-              aria-label="Group name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  void submit();
-                } else if (e.key === "Escape" && !emptyProject) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  cancel();
-                }
-              }}
-              autoFocus
-            />
-            <button
-              type="button"
-              className="btn-primary btn-sm"
-              onClick={() => void submit()}
-              disabled={!name.trim() || busy}
-            >
-              {busy ? "Creating…" : "Create"}
-            </button>
-            {!emptyProject && (
-              <button type="button" className="btn-ghost btn-sm" onClick={cancel}>
-                Cancel
-              </button>
-            )}
-          </div>
-          {selectedName && !emptyProject && (
-            <label className="checkbox-label">
-              <input
-                type="checkbox"
-                checked={inside}
-                onChange={(e) => setInside(e.target.checked)}
-              />
-              <span>Inside {selectedName}</span>
-            </label>
-          )}
-        </div>
-      ) : (
-        <button
-          type="button"
-          className="group-new"
-          onClick={() => setCreating(true)}
-          disabled={disabled}
-        >
-          <Plus size={14} aria-hidden="true" />
-          New group
-        </button>
       )}
     </div>
   );

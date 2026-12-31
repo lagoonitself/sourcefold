@@ -36,7 +36,8 @@ export interface RecentXItem {
   title: string;
   canonical_url: string;
   saved_at: string;
-  post_count: number;
+  /** Missing from the desktop app's answer. */
+  post_count?: number;
 }
 
 export class ApiError extends Error {

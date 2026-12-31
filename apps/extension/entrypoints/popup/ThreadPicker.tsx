@@ -51,7 +51,7 @@ export function ThreadPicker({ load, add, disabled }: ThreadPickerProps) {
         onClick={() => void toggle()}
       >
         <ChevronRight size={14} aria-hidden="true" className="threads-chevron" />
-        Add to this thread
+        Add to a saved thread
       </button>
       {open && (
         <div className="threads-list">
@@ -72,9 +72,11 @@ export function ThreadPicker({ load, add, disabled }: ThreadPickerProps) {
                 <span className="thread-row-meta">
                   {addingId === item.id
                     ? "Adding…"
-                    : item.post_count === 1
-                      ? "1 post"
-                      : `${item.post_count} posts`}
+                    : item.post_count === undefined
+                      ? null
+                      : item.post_count === 1
+                        ? "1 post"
+                        : `${item.post_count} posts`}
                 </span>
               </button>
             ))}

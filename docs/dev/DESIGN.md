@@ -5,7 +5,8 @@ Every UI task follows this file. If a brief and this file disagree, the brief wi
 There are two looks:
 
 - **Desktop app** (`apps/desktop`): black and white, the same look as Lagoon Music and Lagoon Movies, since 2026-12-31. Its section comes first.
-- **Web app and extension** (`apps/web`, `apps/extension`): the original archive look, under "Web app and extension" below. Don't change them to the desktop look until the owner asks.
+- **Extension** (`apps/extension`): the same black and white look since 2026-12-31. See "Extension" below.
+- **Web app** (`apps/web`): the original archive look, under "Web app" at the end. The app no longer exists; the section is kept for reference.
 
 # Desktop app: black and white
 
@@ -135,7 +136,19 @@ Use the primitives in `apps/desktop/src/components/ui/`; don't restyle them per 
 
 The same rules as the web app (below): name things by what the user does, actions keep their name in the result ("Save to Drive" gives "Saved to Drive"), errors say what happened and what to do, empty states invite action, sentence case.
 
-# Web app and extension
+# Extension: black and white
+
+The popup has one job: put this page in a group, fast. It uses the desktop app's tokens (`style.css`), Geist and Newsreader. It follows the browser's light or dark setting.
+
+- **The page comes first:** its favicon in a 44px tile, its title in Newsreader 18px, then its type and site. No logo bar and no "This computer" badge: saves only ever go to this computer.
+- **Groups are plain rows, not a form.** No boxes around the list, no labels, no folder icons. The open group is `--accent`; hovering a row shows its own **Save** button, so any group is one click away. Enter saves to the selected group.
+- **The project's name** opens the list of projects in the place of the groups. No floating menus: a popup clips them.
+- **The one animation:** after a save, the tile flies into the group's row (`fly.ts`), the count goes up and the check draws itself. Nothing else moves by itself, and with reduced motion it's skipped.
+- **Pages that can't be saved** say so under the title and show nothing else that can't be used.
+- A popup is at most 600px tall. The list gets shorter when the shelf note or the threads show.
+- The owner turned down the earlier version: green, boxes in boxes, and pick a group first, then Save.
+
+# Web app
 
 ## Idea
 

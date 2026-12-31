@@ -1,5 +1,5 @@
 // The desktop search index (docs/dev/handoff-search.md). It always lives on this computer, so these
-// calls go to the Rust side in both modes, signed in or offline. One index per project: a project
+// calls go to the Rust side. One index per project: a project
 // search never reads another project's index; "All projects" asks each one and merges.
 
 /** Which model and size the vectors are for. Vectors made with another key are ignored. */
@@ -67,15 +67,7 @@ export interface SearchResponse {
   took_ms: number;
 }
 
-export type IndexState =
-  | "idle"
-  | "indexing"
-  | "paused"
-  /** Signed in with Local copy off: there are no files to read. */
-  | "needs_local_copy"
-  /** Signed in, but the web app's file list has no project ids yet (deploy the web app). */
-  | "needs_web_update"
-  | "error";
+export type IndexState = "idle" | "indexing" | "paused" | "error";
 
 export interface SearchStatus {
   state: IndexState;
@@ -128,7 +120,7 @@ export function getSearchStatus(
   return tauriInvoke<SearchStatus>("search_status", { projectId, model });
 }
 
-/** Wakes the indexer now (after a save, a local copy pass, or the window gaining focus). */
+/** Wakes the indexer now (after a save, or the window gaining focus). */
 export function reindexNow(): Promise<void> {
   return tauriInvoke<void>("search_reindex_now");
 }

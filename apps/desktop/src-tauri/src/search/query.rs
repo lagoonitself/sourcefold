@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::time::Instant;
 
-use rusqlite::{params_from_iter, Connection};
+use rusqlite::{params_from_iter, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use super::store::{normalize, SearchStore};
@@ -311,27 +311,40 @@ fn row_from(row: &rusqlite::Row, offset: usize) -> rusqlite::Result<RowData> {
 }
 
 fn keyword_hits(conn: &Connection, fts: &str, body: bool) -> rusqlite::Result<Vec<KeywordHit>> {
-    let types = if body { "('body')" } else { "('highlight', 'note')" };
-    let sql = format!(
-        "SELECT p.id, bm25(passages_fts, 1.0, 0.5),
-                snippet(passages_fts, 0, char(2), char(3), '\u{2026}', 24), {ROW_COLUMNS}
-         FROM passages_fts
-         JOIN passages p ON p.id = passages_fts.rowid
-         LEFT JOIN sources s ON s.item_id = p.item_id
-         WHERE passages_fts MATCH ?1 AND p.type IN {types}
-         ORDER BY bm25(passages_fts, 1.0, 0.5)
-         LIMIT {CANDIDATES}"
-    );
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map([fts], |row| {
-        Ok(KeywordHit {
-            id: row.get(0)?,
-            bm25: row.get(1)?,
-            snippet: row.get::<_, String>(2)?.replace(['\n', '\r'], " "),
-            row: row_from(row, 3)?,
-        })
-    })?;
-    rows.collect()
+    // Highlights and notes are few; none means nothing to do.
+    let any_marked: bool = conn
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM passages WHERE type <> 'body')")?
+        .query_row([], |row| row.get(0))?;
+    if !body && !any_marked {
+        return Ok(Vec::new());
+    }
+    // A common word matches most passages, so they are ranked from the text index alone, and only
+    // the best ones are looked up.
+    // Kept flat on purpose: SQLite then builds the snippet only for rows that make the list.
+    let only = if body { "NOT IN" } else { "IN" };
+    let best: Vec<(i64, f64, String)> = conn
+        .prepare_cached(&format!(
+            "SELECT rowid, bm25(passages_fts, 1.0, 0.5),
+                    snippet(passages_fts, 0, char(2), char(3), '\u{2026}', 24)
+             FROM passages_fts
+             WHERE passages_fts MATCH ?1
+               AND +rowid {only} (SELECT id FROM passages WHERE type <> 'body')
+             ORDER BY bm25(passages_fts, 1.0, 0.5)
+             LIMIT {CANDIDATES}"
+        ))?
+        .query_map([fts], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {ROW_COLUMNS} FROM passages p LEFT JOIN sources s ON s.item_id = p.item_id
+         WHERE p.id = ?1"
+    ))?;
+    let mut hits = Vec::with_capacity(best.len());
+    for (id, score, snippet) in best {
+        let Some(row) = stmt.query_row([id], |row| row_from(row, 0)).optional()? else { continue };
+        hits.push(KeywordHit { id, bm25: score, snippet: snippet.replace(['\n', '\r'], " "), row });
+    }
+    Ok(hits)
 }
 
 fn rows_by_id(conn: &Connection, ids: &[i64]) -> rusqlite::Result<HashMap<i64, RowData>> {

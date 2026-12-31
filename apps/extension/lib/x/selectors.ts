@@ -56,3 +56,16 @@ export const VIDEO_PLAYER_SELECTOR = '[data-testid="videoPlayer"]';
 export const VIDEO_COMPONENT_SELECTOR = '[data-testid="videoComponent"]';
 export const VIDEO_TAG = "video";
 export const SRC_ATTR = "src";
+
+// The markup X serves since late 2026, first to signed-out readers. Posts have no data-testid
+// there: a post is an <article> holding an avatar marked data-post-avatar, its permalink carries the
+// handle and the ID, and a quoted post is its own <article> inside an embedded frame.
+export const NEW_POST_AVATAR_SELECTOR = "[data-post-avatar]";
+export const NEW_QUOTED_POST_SELECTOR = '[data-slot="embedded-tweet-frame"]';
+// The post's text. Names also have dir="auto", but only text has a language.
+export const NEW_POST_TEXT_SELECTOR = 'div[dir="auto"][lang]';
+export const NEW_NAME_SELECTOR = '[dir="auto"]';
+export const NEW_PHOTO_IMG_SELECTOR = 'img[src^="https://pbs.twimg.com/media/"]';
+export const NEW_VIDEO_SELECTOR = '[role="group"][aria-label="Video"]';
+// "Show more" is a button inside the text.
+export const BUTTON_TAG = "button";

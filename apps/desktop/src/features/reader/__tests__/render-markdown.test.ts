@@ -147,6 +147,14 @@ describe("footnotes", () => {
     expect(html).not.toContain("fn-ref");
   });
 
+  it("ends a paragraph at a definition right under it, not at one further down", () => {
+    const html = renderMarkdown("One[^1]\n[^1]: Note\n\nTwo\nlines\n\nThree\n\n[^2]: Late");
+    expect(html).toContain("<p>Two<br>lines</p>");
+    expect(html).toContain("<p>Three</p>");
+    expect(html).toContain('<span class="fn-text">Note</span>');
+    expect(html).toContain('<span class="fn-text">Late</span>');
+  });
+
   it("joins an indented continuation to its definition", () => {
     const html = renderMarkdown("A[^a]\n\n[^a]: first line\n    second line");
     expect(html).toContain("first line");

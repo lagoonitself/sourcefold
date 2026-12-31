@@ -1,11 +1,5 @@
 import * as React from "react";
-import {
-  FIND_CURRENT_CLASS,
-  applyFindMarks,
-  blocksInRange,
-  clearFindMarks,
-  domRangeFor,
-} from "./find-dom";
+import { blocksInRange, domRangeFor, paintFind, type FindMatch, type FindPaint } from "./find-dom";
 import { findAllMatches, findPassage, parseFindQuery, type TextRange } from "./find-text";
 
 /** What the search box hands the reader: the words searched and where the hit starts. */
@@ -24,6 +18,8 @@ export interface ReaderFindArgs {
   bodyRef: React.RefObject<HTMLDivElement | null>;
   scrollRef: React.RefObject<HTMLDivElement | null>;
   initialSearch: InitialSearch | null | undefined;
+  /** The painted highlights; when they change, the text under the matches was split again. */
+  highlights: unknown;
 }
 
 export interface ReaderFindController {
@@ -44,17 +40,12 @@ export interface ReaderFindController {
   noteRef: React.RefObject<HTMLDivElement | null>;
 }
 
-interface Match {
-  root: HTMLElement;
-  range: TextRange;
-  marks: HTMLElement[];
-}
-
 export const FLASH_CLASS = "reader-find-flash";
 const FLASH_MS = 1700;
 
 export function useReaderFind(args: ReaderFindArgs): ReaderFindController {
   const { open, itemId, readyItemId, bodyHtml, noteHtml, bodyRef, scrollRef, initialSearch } = args;
+  const { highlights } = args;
 
   const [barOpen, setBarOpen] = React.useState(false);
   const [query, setQuery] = React.useState("");
@@ -65,7 +56,8 @@ export function useReaderFind(args: ReaderFindArgs): ReaderFindController {
 
   const inputRef = React.useRef<HTMLInputElement | null>(null);
   const noteRef = React.useRef<HTMLDivElement | null>(null);
-  const matchesRef = React.useRef<Match[]>([]);
+  const matchesRef = React.useRef<FindMatch[]>([]);
+  const paintRef = React.useRef<FindPaint | null>(null);
   const currentRef = React.useRef(-1);
   const landingRef = React.useRef<InitialSearch | null>(null);
   const handledRef = React.useRef<string | null>(null);
@@ -98,19 +90,15 @@ export function useReaderFind(args: ReaderFindArgs): ReaderFindController {
   /** Marks match `index` as the current one and scrolls to it unless it is already in view. */
   const showMatch = React.useCallback(
     (index: number, mode: "if-hidden" | "upper-third" | "stay") => {
-      const previous = matchesRef.current[currentRef.current];
-      for (const el of previous?.marks ?? []) el.classList.remove(FIND_CURRENT_CLASS);
       currentRef.current = index;
+      paintRef.current?.setCurrent(index);
       setPosition(matchesRef.current.length > 0 ? index + 1 : 0);
-      const match = matchesRef.current[index];
-      if (!match) return;
-      for (const el of match.marks) el.classList.add(FIND_CURRENT_CLASS);
       const scroller = scrollRef.current;
-      const target = match.marks[0];
-      if (!scroller || !target) return;
+      if (!scroller || mode === "stay") return;
+      const at = paintRef.current?.topOf(index) ?? null;
+      if (at === null) return;
       const box = scroller.getBoundingClientRect();
-      const top = target.getBoundingClientRect().top - box.top;
-      if (mode === "stay") return;
+      const top = at - box.top;
       if (mode === "upper-third" || top < box.height * 0.12 || top > box.height * 0.85) {
         scroller.scrollTop += top - box.height / 3;
       }
@@ -118,9 +106,10 @@ export function useReaderFind(args: ReaderFindArgs): ReaderFindController {
     [scrollRef],
   );
 
-  // Paint the marks for the current query.
+  // Paint the matches of the current query.
   React.useLayoutEffect(() => {
-    for (const root of roots()) clearFindMarks(root);
+    paintRef.current?.clear();
+    paintRef.current = null;
     matchesRef.current = [];
     currentRef.current = -1;
     const landing = landingRef.current;
@@ -132,13 +121,12 @@ export function useReaderFind(args: ReaderFindArgs): ReaderFindController {
       return;
     }
 
-    const found: Match[] = [];
-    for (const root of roots()) {
-      const ranges = findAllMatches(root.textContent ?? "", query);
-      const marks = applyFindMarks(root, ranges);
-      ranges.forEach((range, i) => found.push({ root, range, marks: marks[i] }));
-    }
+    const found: FindMatch[] = roots().flatMap((root) =>
+      findAllMatches(root.textContent ?? "", query).map((range) => ({ root, range })),
+    );
     matchesRef.current = found;
+    const paint = paintFind(found);
+    paintRef.current = paint;
     setCount(found.length);
 
     if (!landing) {
@@ -172,9 +160,9 @@ export function useReaderFind(args: ReaderFindArgs): ReaderFindController {
     if (scroller && dom) {
       const box = scroller.getBoundingClientRect();
       scroller.scrollTop += dom.getBoundingClientRect().top - box.top - box.height / 3;
-      const mark = index === -1 ? undefined : found[index].marks[0];
-      if (mark) {
-        const top = mark.getBoundingClientRect().top - box.top;
+      const at = index === -1 ? null : paint.topOf(index);
+      if (at !== null) {
+        const top = at - box.top;
         if (top > box.height * 0.9) scroller.scrollTop += top - box.height / 3;
       }
     }
@@ -189,6 +177,9 @@ export function useReaderFind(args: ReaderFindArgs): ReaderFindController {
       }, FLASH_MS),
     };
   }, [open, barOpen, query, bodyHtml, noteHtml, tick, roots, scrollRef, showMatch, clearFlash]);
+
+  React.useLayoutEffect(() => paintRef.current?.refresh(), [highlights]);
+  React.useLayoutEffect(() => () => paintRef.current?.clear(), []);
 
   // Landing: once the source's text has rendered, show the search's words and jump to the hit.
   const ready =

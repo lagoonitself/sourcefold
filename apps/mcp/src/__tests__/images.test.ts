@@ -1,7 +1,7 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_IMAGE_BYTES, registerImagesTools, sniffImageType } from "../tools/images";
 import type { Folder } from "../types";
 import { connect, fakeWeb } from "./harness";
@@ -17,17 +17,7 @@ const dir = mkdtempSync(join(tmpdir(), "sourcefold-img-"));
 function web(overrides: Record<string, Parameters<typeof fakeWeb>[0][string]> = {}) {
   return fakeWeb({
     "GET /folders": () => ({ json: { data: folders } }),
-    "POST /uploads/sign": () => ({
-      json: {
-        data: {
-          item_id: "img1",
-          storage_path: "u/img1/pic.png",
-          signed_url: "https://storage.test/upload",
-          apikey: "pub",
-        },
-      },
-    }),
-    "POST /uploads": ({ body }) => ({
+    "POST /images": ({ body }) => ({
       status: 201,
       json: {
         data: {
@@ -46,7 +36,6 @@ function web(overrides: Record<string, Parameters<typeof fakeWeb>[0][string]> = 
   });
 }
 
-let storage: ReturnType<typeof vi.fn>;
 let downloadFetch: ReturnType<typeof vi.fn>;
 const fakeLookup = vi.fn(async (_host: string) => [{ address: "93.184.216.34" }]);
 
@@ -69,15 +58,7 @@ beforeEach(() => {
     if (url === "https://img.test/missing.png") return new Response("no", { status: 404 });
     throw new Error(`unexpected download fetch ${url}`);
   });
-  storage = vi.fn(async (input: string | URL | Request) => {
-    const url = String(input);
-    if (url === "https://storage.test/upload") return new Response("{}", { status: 200 });
-    throw new Error(`unexpected storage fetch ${url}`);
-  });
-  vi.stubGlobal("fetch", storage);
 });
-
-afterEach(() => vi.unstubAllGlobals());
 
 describe("sniffImageType", () => {
   it("knows the four formats and nothing else", () => {
@@ -91,7 +72,7 @@ describe("sniffImageType", () => {
 });
 
 describe("add_image", () => {
-  it("uploads a file from this computer in the desktop app's three steps", async () => {
+  it("hands a file from this computer to the app", async () => {
     const path = join(dir, "turbo diagram.png");
     writeFileSync(path, PNG);
     const fake = web();
@@ -100,28 +81,12 @@ describe("add_image", () => {
     expect(isError).toBe(false);
     expect(text).toBe('Added image "pic" [img1] to Cars › Engines.');
 
-    const signIndex = fake.calls.indexOf("POST /uploads/sign");
-    expect(fake.bodies[signIndex]).toEqual({
+    expect(fake.bodies[fake.calls.indexOf("POST /images")]).toEqual({
       folder_id: "g1",
       file_name: "turbo diagram.png",
       mime_type: "image/png",
-      size: PNG.length,
+      data_base64: Buffer.from(PNG).toString("base64"),
     });
-    const put = storage.mock.calls.find((c) => String(c[0]) === "https://storage.test/upload")!;
-    expect(put[1]).toMatchObject({
-      method: "PUT",
-      headers: { apikey: "pub", "x-upsert": "false" },
-    });
-    expect(put[1].body).toBeInstanceOf(FormData);
-    const createBody = fake.bodies[fake.calls.indexOf("POST /uploads")] as Record<string, unknown>;
-    expect(createBody).toMatchObject({
-      item_id: "img1",
-      folder_id: "g1",
-      storage_path: "u/img1/pic.png",
-      file_name: "turbo diagram.png",
-      mime_type: "image/png",
-    });
-    expect(createBody).not.toHaveProperty("title");
   });
 
   it("downloads from a url and passes on a title", async () => {
@@ -134,8 +99,9 @@ describe("add_image", () => {
     });
     expect(isError).toBe(false);
     expect(text).toContain('Added image "Turbo" [img1]');
-    expect(fake.bodies[fake.calls.indexOf("POST /uploads/sign")]).toMatchObject({
+    expect(fake.bodies[fake.calls.indexOf("POST /images")]).toMatchObject({
       file_name: "photo.png",
+      title: "Turbo",
     });
     // Wikimedia answers 400 to downloads without a User-Agent that names the app.
     const download = downloadFetch.mock.calls.find(
@@ -154,7 +120,8 @@ describe("add_image", () => {
   });
 
   it("rejects the wrong extension, a missing file, a fake image and a too-big file", async () => {
-    const h = await connect(registerWithDeps, { web: web() });
+    const library = web();
+    const h = await connect(registerWithDeps, { web: library });
     const call = (path: string) => h.call("add_image", { group_id: "g1", path });
 
     const pdf = join(dir, "doc.pdf");
@@ -170,8 +137,8 @@ describe("add_image", () => {
     const big = join(dir, "big.png");
     writeFileSync(big, Buffer.alloc(MAX_IMAGE_BYTES + 1, 1));
     expect((await call(big)).text).toBe("Images can be up to 10 MB.");
-    // Nothing was uploaded for any of them.
-    expect(storage).not.toHaveBeenCalled();
+    // Nothing was added for any of them.
+    expect(library.calls).not.toContain("POST /images");
   });
 
   it("rejects bad urls, failed downloads and pages that are not images", async () => {
@@ -193,21 +160,20 @@ describe("add_image", () => {
     });
     expect(isError).toBe(true);
     expect(text).toContain("can't live directly in a project");
-    expect(storage).not.toHaveBeenCalled();
+    expect(downloadFetch).not.toHaveBeenCalled();
   });
 
-  it("reports a storage failure", async () => {
-    storage.mockImplementation(async (input: string | URL | Request) =>
-      String(input) === "https://storage.test/upload"
-        ? new Response(JSON.stringify({ message: "Bucket is full" }), { status: 413 })
-        : new Response("{}", { status: 200 }),
-    );
-    const h = await connect(registerWithDeps, { web: web() });
+  it("passes on the app's reason when it can't be added", async () => {
+    const h = await connect(registerWithDeps, {
+      web: web({
+        "POST /images": () => ({ status: 400, json: { error: { message: "The disk is full." } } }),
+      }),
+    });
     const { text, isError } = await h.call("add_image", {
       group_id: "g1",
       url: "https://img.test/photo.png",
     });
     expect(isError).toBe(true);
-    expect(text).toBe("Bucket is full");
+    expect(text).toBe("The disk is full.");
   });
 });

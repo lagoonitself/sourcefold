@@ -1,14 +1,12 @@
 //! Which files belong to which project (docs/dev/handoff-search.md, "Catalog").
 //!
-//! Offline, the catalog comes from the `items` and `folders` tables: the project of an item is the
-//! top-level ancestor of its group, and an item with no group goes to `unsorted`. Signed in, it
-//! comes from `local_copy_files`, which the web app's file list fills in with the project ids.
+//! The catalog comes from the `items` and `folders` tables: the project of an item is the
+//! top-level ancestor of its group, and an item with no group goes to `unsorted`.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::db::Database;
-use crate::local_copy;
 use crate::service::{resolve_storage_dir, safe_storage_path};
 
 /// Project id for sources that sit in no group.
@@ -19,36 +17,19 @@ pub struct CatalogEntry {
     pub item_id: String,
     pub project_id: String,
     pub folder_id: String,
-    /// May be empty (signed in, older web app); the indexer then uses the file's own title.
+    /// May be empty; the indexer then uses the file's own title.
     pub title: String,
     pub kind: String,
     pub url: Option<String>,
     pub path: PathBuf,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CatalogState {
-    /// The entries are the complete list of searchable files.
-    Ready,
-    /// Signed in with Local copy off: there are no files to read.
-    NeedsLocalCopy,
-    /// Signed in, but the web app's file list carries no project ids.
-    NeedsWebUpdate,
-    /// Signed in with Local copy on, but the first local copy pass hasn't described the files yet.
-    Waiting,
-}
-
 #[derive(Debug, Clone)]
 pub struct Catalog {
-    pub state: CatalogState,
     pub entries: Vec<CatalogEntry>,
 }
 
 impl Catalog {
-    fn with_state(state: CatalogState) -> Self {
-        Self { state, entries: Vec::new() }
-    }
-
     /// Searchable sources per project.
     pub fn counts(&self) -> HashMap<String, usize> {
         let mut out: HashMap<String, usize> = HashMap::new();
@@ -98,14 +79,53 @@ fn is_text_path(path: &str) -> bool {
     !path.to_ascii_lowercase().ends_with(".docx")
 }
 
-/// The catalog for offline mode. `root` is the storage folder.
-pub fn build_offline(db: &Database, root: &Path) -> Result<Catalog, String> {
+/// `safe_storage_path` for many files: each folder is resolved once instead of every file.
+struct PathChecker<'a> {
+    root: &'a Path,
+    real_root: Option<PathBuf>,
+    /// Whether a folder (as written) really is inside the storage folder.
+    inside: HashMap<PathBuf, bool>,
+}
+
+impl<'a> PathChecker<'a> {
+    fn new(root: &'a Path) -> Self {
+        Self { root, real_root: root.canonicalize().ok(), inside: HashMap::new() }
+    }
+
+    fn check(&mut self, storage_path: &str) -> Option<PathBuf> {
+        let relative = Path::new(storage_path);
+        let plain = !storage_path.is_empty()
+            && relative.components().all(|c| matches!(c, std::path::Component::Normal(_)));
+        if plain {
+            let full = self.root.join(relative);
+            // A regular file is where its folder is; links and missing files take the slow way.
+            if std::fs::symlink_metadata(&full).is_ok_and(|m| m.is_file()) {
+                if let (Some(real_root), Some(dir)) = (&self.real_root, full.parent()) {
+                    let inside = match self.inside.get(dir) {
+                        Some(inside) => *inside,
+                        None => {
+                            let inside = dir.canonicalize().is_ok_and(|d| d.starts_with(real_root));
+                            self.inside.insert(dir.to_path_buf(), inside);
+                            inside
+                        }
+                    };
+                    return inside.then_some(full);
+                }
+            }
+        }
+        safe_storage_path(self.root, storage_path)
+    }
+}
+
+/// The catalog with `root` as the storage folder.
+pub fn build_in(db: &Database, root: &Path) -> Result<Catalog, String> {
     let folder_rows = db.search_folder_rows().map_err(|e| e.to_string())?;
     let folders: HashMap<String, (Option<String>, bool)> = folder_rows
         .into_iter()
         .map(|(id, parent, deleted_at)| (id, (parent, deleted_at.is_some())))
         .collect();
     let items = db.search_item_rows().map_err(|e| e.to_string())?;
+    let mut paths = PathChecker::new(root);
     let mut entries = Vec::new();
     for (id, folder_id, kind, title, url, storage_path) in items {
         if !is_text_path(&storage_path) {
@@ -116,7 +136,7 @@ pub fn build_offline(db: &Database, root: &Path) -> Result<Catalog, String> {
             Lookup::Unsorted => UNSORTED.to_string(),
             Lookup::Deleted => continue,
         };
-        let Some(path) = safe_storage_path(root, &storage_path) else { continue };
+        let Some(path) = paths.check(&storage_path) else { continue };
         entries.push(CatalogEntry {
             item_id: id,
             project_id,
@@ -127,51 +147,11 @@ pub fn build_offline(db: &Database, root: &Path) -> Result<Catalog, String> {
             path,
         });
     }
-    Ok(Catalog { state: CatalogState::Ready, entries })
+    Ok(Catalog { entries })
 }
 
-/// The catalog for a signed-in account, from the files the local copy wrote.
-pub fn build_signed_in(db: &Database, root: &Path) -> Result<Catalog, String> {
-    if !local_copy::is_enabled(db) {
-        return Ok(Catalog::with_state(CatalogState::NeedsLocalCopy));
-    }
-    let (with_project, without_project, undescribed) =
-        db.search_local_copy_counts().map_err(|e| e.to_string())?;
-    if with_project == 0 && without_project > 0 {
-        return Ok(Catalog::with_state(CatalogState::NeedsWebUpdate));
-    }
-    if with_project == 0 && undescribed > 0 {
-        return Ok(Catalog::with_state(CatalogState::Waiting));
-    }
-    let rows = db.search_local_copy_rows().map_err(|e| e.to_string())?;
-    let mut entries = Vec::new();
-    for (key, path, project_id, folder_id, title, kind) in rows {
-        let Some(project_id) = project_id.filter(|p| !p.is_empty()) else { continue };
-        if key.ends_with(":docx") || !is_text_path(&path) {
-            continue;
-        }
-        let Some(full) = local_copy::local_path(root, &path) else { continue };
-        entries.push(CatalogEntry {
-            item_id: key,
-            project_id,
-            folder_id: folder_id.unwrap_or_default(),
-            title: title.unwrap_or_default(),
-            kind,
-            url: None,
-            path: full,
-        });
-    }
-    Ok(Catalog { state: CatalogState::Ready, entries })
-}
-
-/// Offline when nobody is signed in; otherwise the signed-in local copy.
 pub fn build(db: &Database) -> Result<Catalog, String> {
-    let root = resolve_storage_dir(db);
-    if crate::session::load_session().is_some() {
-        build_signed_in(db, &root)
-    } else {
-        build_offline(db, &root)
-    }
+    build_in(db, &resolve_storage_dir(db))
 }
 
 #[cfg(test)]

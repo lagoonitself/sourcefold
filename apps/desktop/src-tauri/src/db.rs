@@ -19,11 +19,67 @@ pub struct Database {
 
 pub const ITEM_SELECT_COLS: &str = "id, folder_id, kind, title, source_url, canonical_url, status, error, markdown, meta, note, position, storage_path, deleted_at, created_at, updated_at, triage, tags, summary, author, author_type";
 
+/// The same columns in the same order for lists, without the text (it can be megabytes per
+/// source). `octet_length` reads the length from the row's header, not the text.
+const ITEM_SUMMARY_COLS: &str = "id, folder_id, kind, title, source_url, canonical_url, status, error, NULL, meta, note, position, storage_path, deleted_at, created_at, updated_at, triage, tags, summary, author, author_type, COALESCE(octet_length(markdown), 0) > 0";
+
+/// `markdown` stays last: everything before it is read without touching the text's pages.
+const ITEMS_TABLE_COLUMNS: &str = "
+    id TEXT PRIMARY KEY,
+    folder_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    source_url TEXT,
+    canonical_url TEXT,
+    status TEXT NOT NULL DEFAULT 'saved',
+    error TEXT,
+    meta TEXT NOT NULL DEFAULT '{}',
+    note TEXT,
+    position INTEGER NOT NULL DEFAULT 0,
+    storage_path TEXT,
+    deleted_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    triage TEXT,
+    tags TEXT NOT NULL DEFAULT '[]',
+    summary TEXT,
+    author TEXT,
+    author_type TEXT,
+    markdown TEXT
+";
+
+/// Counts per group come from this index alone; lists come out of it already in order.
+const ITEMS_LIVE_INDEX: &str = "CREATE INDEX IF NOT EXISTS idx_items_live
+    ON items(folder_id, position, created_at DESC) WHERE deleted_at IS NULL;";
+
+/// What a source's file name depends on.
+pub struct ItemFileKey {
+    pub id: String,
+    pub title: String,
+    pub kind: String,
+    pub storage_path: Option<String>,
+    pub created_at: String,
+}
+
+/// A source's file after its group was renamed or moved.
+pub struct ItemFileUpdate {
+    pub id: String,
+    /// `updated_at` of the text this was made from; a newer edit is never overwritten.
+    pub seen_updated_at: String,
+    pub storage_path: String,
+    pub markdown: Option<String>,
+}
+
 pub fn map_item_row(row: &rusqlite::Row) -> Result<Item> {
     let meta_str: String = row.get(9).unwrap_or_else(|_| "{}".to_string());
     let meta: Value = serde_json::from_str(&meta_str).unwrap_or_else(|_| serde_json::json!({}));
     let tags_str: String = row.get(17).unwrap_or_else(|_| "[]".to_string());
     let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
+    let markdown: Option<String> = row.get(8)?;
+    let has_text = match &markdown {
+        Some(text) => !text.is_empty(),
+        None => row.get(21).unwrap_or(false),
+    };
 
     Ok(Item {
         id: row.get(0)?,
@@ -34,7 +90,7 @@ pub fn map_item_row(row: &rusqlite::Row) -> Result<Item> {
         canonical_url: row.get(5)?,
         status: row.get(6)?,
         error: row.get(7)?,
-        markdown: row.get(8)?,
+        markdown,
         meta,
         note: row.get(10)?,
         position: row.get(11)?,
@@ -47,12 +103,13 @@ pub fn map_item_row(row: &rusqlite::Row) -> Result<Item> {
         summary: row.get(18)?,
         author: row.get(19)?,
         author_type: row.get(20)?,
+        has_text,
     })
 }
 
 impl Database {
     pub fn new() -> Result<Self> {
-        let db_dir = crate::session::app_data_dir();
+        let db_dir = crate::paths::app_data_dir();
         fs::create_dir_all(&db_dir).map_err(|e| {
             rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
         })?;
@@ -106,6 +163,7 @@ impl Database {
             Err(poisoned) => poisoned.into_inner(),
         };
 
+        conn.execute_batch(&format!("CREATE TABLE IF NOT EXISTS items ({ITEMS_TABLE_COLUMNS});"))?;
         conn.execute_batch(
             "
             CREATE TABLE IF NOT EXISTS folders (
@@ -119,31 +177,7 @@ impl Database {
                 updated_at TEXT NOT NULL
             );
 
-            CREATE TABLE IF NOT EXISTS items (
-                id TEXT PRIMARY KEY,
-                folder_id TEXT NOT NULL,
-                kind TEXT NOT NULL,
-                title TEXT NOT NULL,
-                source_url TEXT,
-                canonical_url TEXT,
-                status TEXT NOT NULL DEFAULT 'saved',
-                error TEXT,
-                markdown TEXT,
-                meta TEXT NOT NULL DEFAULT '{}',
-                note TEXT,
-                position INTEGER NOT NULL DEFAULT 0,
-                storage_path TEXT,
-                deleted_at TEXT,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                triage TEXT,
-                tags TEXT NOT NULL DEFAULT '[]',
-                summary TEXT,
-                author TEXT,
-                author_type TEXT
-            );
-
-            CREATE TABLE IF NOT EXISTS outline_sections (
+                        CREATE TABLE IF NOT EXISTS outline_sections (
                 id TEXT PRIMARY KEY,
                 project_id TEXT NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
                 title TEXT NOT NULL,
@@ -198,14 +232,6 @@ impl Database {
                 value TEXT NOT NULL
             );
 
-            -- Files the signed-in local copy wrote (see local_copy.rs). Only these are ever
-            -- moved or deleted by it.
-            CREATE TABLE IF NOT EXISTS local_copy_files (
-                item_id TEXT PRIMARY KEY,
-                path TEXT NOT NULL,
-                version TEXT NOT NULL
-            );
-
             -- Reader highlights (docs/dev/handoff-highlights.md). Hidden with their item when it is
             -- soft-deleted; removed with it if the row is ever hard-deleted.
             CREATE TABLE IF NOT EXISTS highlights (
@@ -248,14 +274,90 @@ impl Database {
         )?;
 
         Self::migrate_to_projects_and_groups(&conn)?;
-        Self::add_local_copy_search_columns(&conn)?;
         Self::migrate_research_tools(&conn)?;
         Self::migrate_x_posts_media(&conn)?;
+        if let Err(e) = Self::migrate_items_text_last(&conn) {
+            // Everything reads columns by name, so the old order still works, only slower.
+            eprintln!("Couldn't reorder the items table: {}", e);
+        }
+        conn.execute_batch(ITEMS_LIVE_INDEX)?;
         // The Link Shelf (docs/dev/PLAN-shelf.md, shelf_store.rs).
         conn.execute_batch(crate::shelf_store::CREATE_TABLE_SQL)?;
 
         Ok(())
     }
+
+    /// Databases made before 2026-12-31 have `markdown` in the middle of the row. SQLite stores a
+    /// long row as a chain of pages, so reading any column after the text walked through all of the
+    /// text. This copies the table once with the text last. All or nothing: on any problem the old
+    /// table stays as it was.
+    fn migrate_items_text_last(conn: &Connection) -> Result<()> {
+        fn columns(conn: &Connection) -> Result<Vec<String>> {
+            let mut stmt = conn.prepare("PRAGMA table_info(items)")?;
+            let names = stmt.query_map([], |row| row.get::<_, String>(1))?;
+            names.collect()
+        }
+        fn broken_links(conn: &Connection) -> Result<usize> {
+            let mut stmt = conn.prepare("PRAGMA foreign_key_check")?;
+            let rows = stmt.query_map([], |_| Ok(()))?;
+            Ok(rows.count())
+        }
+        let done = |columns: &[String]| columns.last().is_some_and(|c| c == "markdown");
+        if done(&columns(conn)?) {
+            return Ok(());
+        }
+
+        // Dropping the old table must not cascade into highlights and cards. The pragma does
+        // nothing inside a transaction, so it goes around it.
+        conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
+        let copied = (|| -> Result<bool> {
+            let tx = rusqlite::Transaction::new_unchecked(
+                conn,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            // Another process may have done it while this one waited for the lock.
+            let have = columns(&tx)?;
+            let mut known: Vec<&str> = ITEM_SELECT_COLS.split(", ").collect();
+            let mut found: Vec<&str> = have.iter().map(String::as_str).collect();
+            known.sort_unstable();
+            found.sort_unstable();
+            if done(&have) || known != found {
+                // A column this version doesn't know would be lost; leave the table alone.
+                return Ok(false);
+            }
+            let broken = broken_links(&tx)?;
+            let before: i64 = tx.query_row("SELECT COUNT(*) FROM items", [], |r| r.get(0))?;
+            tx.execute_batch(&format!(
+                "CREATE TABLE items_text_last ({ITEMS_TABLE_COLUMNS});
+                 INSERT INTO items_text_last ({ITEM_SELECT_COLS})
+                     SELECT {ITEM_SELECT_COLS} FROM items ORDER BY rowid;"
+            ))?;
+            let after: i64 =
+                tx.query_row("SELECT COUNT(*) FROM items_text_last", [], |r| r.get(0))?;
+            if before != after {
+                return Ok(false);
+            }
+            tx.execute_batch(
+                "DROP TABLE items;
+                 ALTER TABLE items_text_last RENAME TO items;
+                 CREATE INDEX idx_items_folder_id ON items(folder_id);
+                 CREATE INDEX idx_items_canonical_url ON items(canonical_url);
+                 CREATE INDEX idx_items_status ON items(status);",
+            )?;
+            if broken_links(&tx)? > broken {
+                return Ok(false);
+            }
+            tx.commit()?;
+            Ok(true)
+        })();
+        conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+        if copied? {
+            // Gives back the space of the old copy. Only tidying: fine if another process is busy.
+            let _ = conn.execute_batch("VACUUM;");
+        }
+        Ok(())
+    }
+
     fn migrate_x_posts_media(conn: &Connection) -> Result<()> {
         let mut stmt = conn.prepare("PRAGMA table_info(x_posts)")?;
         let columns: Vec<String> = stmt
@@ -271,8 +373,6 @@ impl Database {
     }
 
 
-    /// The search index needs to know which project a local copy file belongs to
-    /// (docs/dev/handoff-search.md). Older databases get the columns added; idempotent.
     fn migrate_research_tools(conn: &Connection) -> Result<()> {
         let mut stmt = conn.prepare("PRAGMA table_info(items)")?;
         let columns: Vec<String> = stmt
@@ -294,26 +394,6 @@ impl Database {
         }
         if !columns.iter().any(|c| c == "author_type") {
             conn.execute_batch("ALTER TABLE items ADD COLUMN author_type TEXT;")?;
-        }
-        Ok(())
-    }
-
-    fn add_local_copy_search_columns(conn: &Connection) -> Result<()> {
-        let mut existing: Vec<String> = Vec::new();
-        {
-            let mut stmt = conn.prepare("PRAGMA table_info(local_copy_files)")?;
-            let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
-            for name in rows {
-                existing.push(name?);
-            }
-        }
-        for column in ["project_id", "folder_id", "title", "kind"] {
-            if !existing.iter().any(|c| c == column) {
-                conn.execute_batch(&format!(
-                    "ALTER TABLE local_copy_files ADD COLUMN {} TEXT",
-                    column
-                ))?;
-            }
         }
         Ok(())
     }
@@ -824,6 +904,40 @@ impl Database {
         }
     }
 
+    /// The sources of a group without their text, for lists.
+    pub fn get_item_summaries(&self, folder_id: &str) -> Result<Vec<Item>> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare_cached(&format!(
+                "SELECT {ITEM_SUMMARY_COLS} FROM items
+                 WHERE folder_id = ?1 AND deleted_at IS NULL
+                 ORDER BY position ASC, created_at DESC"
+            ))?;
+            let rows = stmt.query_map(params![folder_id], map_item_row)?;
+            rows.collect()
+        })
+    }
+
+    /// What the file names in a group are worked out from.
+    pub fn get_item_file_keys(&self, folder_id: &str) -> Result<Vec<ItemFileKey>> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare_cached(
+                "SELECT id, title, kind, storage_path, created_at FROM items
+                 WHERE folder_id = ?1 AND deleted_at IS NULL
+                 ORDER BY position ASC, created_at DESC",
+            )?;
+            let rows = stmt.query_map(params![folder_id], |row| {
+                Ok(ItemFileKey {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    kind: row.get(2)?,
+                    storage_path: row.get(3)?,
+                    created_at: row.get(4)?,
+                })
+            })?;
+            rows.collect()
+        })
+    }
+
     pub fn get_item(&self, id: &str) -> Result<Item> {
         let conn = match self.conn.lock() {
             Ok(c) => c,
@@ -903,6 +1017,7 @@ impl Database {
         )?;
 
         let meta = req.meta.unwrap_or_else(|| serde_json::json!({}));
+        let has_text = req.markdown.as_deref().is_some_and(|m| !m.is_empty());
 
         Ok(Item {
             id,
@@ -926,6 +1041,7 @@ impl Database {
             summary: None,
             author: None,
             author_type: None,
+            has_text,
         })
     }
 
@@ -1038,10 +1154,37 @@ impl Database {
         };
         let now = Utc::now().to_rfc3339();
         conn.execute(
-            "UPDATE items SET storage_path = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL",
+            "UPDATE items SET storage_path = ?1, updated_at = ?2
+             WHERE id = ?3 AND deleted_at IS NULL AND storage_path IS NOT ?1",
             params![path, now, id],
         )?;
         Ok(())
+    }
+
+    /// Writes several sources' new paths and texts in one transaction. Returns the ids of those
+    /// that changed since they were read, which are left alone.
+    pub fn update_item_files(&self, updates: &[ItemFileUpdate]) -> Result<Vec<String>> {
+        let now = Utc::now().to_rfc3339();
+        self.with_conn(|conn| {
+            let tx = conn.transaction()?;
+            let mut changed = Vec::new();
+            {
+                let mut stmt = tx.prepare_cached(
+                    "UPDATE items SET storage_path = ?1, markdown = COALESCE(?2, markdown), updated_at = ?3
+                     WHERE id = ?4 AND deleted_at IS NULL AND updated_at = ?5",
+                )?;
+                for u in updates {
+                    let rows = stmt.execute(params![
+                        u.storage_path, u.markdown, now, u.id, u.seen_updated_at
+                    ])?;
+                    if rows == 0 {
+                        changed.push(u.id.clone());
+                    }
+                }
+            }
+            tx.commit()?;
+            Ok(changed)
+        })
     }
 
     pub fn create_standalone_note(&self, folder_id: &str, title: &str, markdown: &str) -> Result<Item> {
@@ -1075,14 +1218,14 @@ impl Database {
             Some(fid) => (
                 format!(
                     "SELECT {} FROM items WHERE folder_id = ?1 AND deleted_at IS NULL AND (title LIKE ?2 OR markdown LIKE ?2 OR note LIKE ?2) ORDER BY created_at DESC LIMIT 50",
-                    ITEM_SELECT_COLS
+                    ITEM_SUMMARY_COLS
                 ),
                 vec![Box::new(fid.to_string()), Box::new(search_pattern)],
             ),
             None => (
                 format!(
                     "SELECT {} FROM items WHERE deleted_at IS NULL AND (title LIKE ?1 OR markdown LIKE ?1 OR note LIKE ?1) ORDER BY created_at DESC LIMIT 50",
-                    ITEM_SELECT_COLS
+                    ITEM_SUMMARY_COLS
                 ),
                 vec![Box::new(search_pattern)],
             ),
@@ -1096,6 +1239,73 @@ impl Database {
             .collect::<Result<Vec<_>, _>>()?;
 
         Ok(items)
+    }
+
+    /// Sources whose title has every wanted word or phrase and none of the unwanted ones, newest
+    /// first, without their text. `project_id` keeps it to that project's groups.
+    pub fn search_titles(
+        &self,
+        wanted: &[&str],
+        unwanted: &[&str],
+        project_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<Item>> {
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
+        let like = |text: &str| {
+            let escaped = text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+            format!("%{}%", escaped)
+        };
+        let mut values: Vec<String> = Vec::new();
+        let mut filter = String::new();
+        for (texts, op) in [(wanted, "LIKE"), (unwanted, "NOT LIKE")] {
+            for text in texts {
+                values.push(like(text));
+                filter.push_str(&format!(" AND title {} ?{} ESCAPE '\\'", op, values.len()));
+            }
+        }
+        let mut groups = String::new();
+        if let Some(project_id) = project_id {
+            values.push(project_id.to_string());
+            groups = format!(
+                "WITH RECURSIVE project_folders AS (
+                    SELECT id FROM folders WHERE id = ?{} AND deleted_at IS NULL
+                    UNION
+                    SELECT f.id FROM folders f JOIN project_folders pf ON f.parent_id = pf.id
+                    WHERE f.deleted_at IS NULL
+                 )",
+                values.len()
+            );
+            filter.push_str(" AND folder_id IN (SELECT id FROM project_folders)");
+        }
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(&format!(
+                "{groups} SELECT {ITEM_SUMMARY_COLS} FROM items WHERE deleted_at IS NULL{filter}
+                 ORDER BY created_at DESC LIMIT {limit}"
+            ))?;
+            let rows = stmt.query_map(rusqlite::params_from_iter(values), map_item_row)?;
+            rows.collect()
+        })
+    }
+
+    /// Sources whose title contains `text`, newest first (case doesn't matter).
+    pub fn search_item_titles(&self, text: &str) -> Result<Vec<Item>> {
+        let escaped = text.trim().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(&format!(
+                "SELECT {} FROM items WHERE deleted_at IS NULL AND title LIKE ?1 ESCAPE '\\'
+                 ORDER BY created_at DESC LIMIT 200",
+                ITEM_SUMMARY_COLS
+            ))?;
+            let rows = stmt.query_map(params![format!("%{}%", escaped)], map_item_row)?;
+            rows.collect()
+        })
+    }
+
+    /// Changes when another connection (another process) wrote to the database.
+    pub fn data_version(&self) -> Result<i64> {
+        self.with_conn(|conn| conn.query_row("PRAGMA data_version", [], |row| row.get(0)))
     }
 
     pub fn add_x_post(&self, req: AddXPostRequest) -> Result<(String, String)> {
@@ -1832,6 +2042,7 @@ impl Database {
 
     // ----------------- Research & Merge -----------------
 
+    /// Every live source of a project, without its text.
     pub fn list_project_items(&self, project_id: &str) -> Result<Vec<Item>> {
         let conn = match self.conn.lock() {
             Ok(c) => c,
@@ -1850,7 +2061,7 @@ impl Database {
              FROM items
              WHERE folder_id IN (SELECT id FROM project_folders) AND deleted_at IS NULL
              ORDER BY created_at ASC, id ASC",
-            ITEM_SELECT_COLS
+            ITEM_SUMMARY_COLS
         );
 
         let mut stmt = conn.prepare(&sql)?;
@@ -2014,109 +2225,6 @@ impl Database {
             params![key],
             |row| row.get(0),
         ).optional()
-    }
-
-    pub fn local_copy_files(&self) -> Result<Vec<(String, String, String)>> {
-        let conn = match self.conn.lock() {
-            Ok(c) => c,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        let mut stmt = conn.prepare("SELECT item_id, path, version FROM local_copy_files")?;
-        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
-        rows.collect()
-    }
-
-    pub fn set_local_copy_file(&self, item_id: &str, path: &str, version: &str) -> Result<()> {
-        let conn = match self.conn.lock() {
-            Ok(c) => c,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        conn.execute(
-            "INSERT INTO local_copy_files (item_id, path, version) VALUES (?1, ?2, ?3)
-             ON CONFLICT(item_id) DO UPDATE SET path = excluded.path, version = excluded.version",
-            params![item_id, path, version],
-        )?;
-        Ok(())
-    }
-
-    pub fn remove_local_copy_file(&self, item_id: &str) -> Result<()> {
-        let conn = match self.conn.lock() {
-            Ok(c) => c,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        conn.execute("DELETE FROM local_copy_files WHERE item_id = ?1", params![item_id])?;
-        Ok(())
-    }
-
-    /// Remembers which project, group, title and kind the web app gave a local copy file. Only
-    /// rows that exist are changed. `entries` are `(key, project_id, folder_id, title, kind)`.
-    #[allow(clippy::type_complexity)]
-    pub fn set_local_copy_meta(
-        &self,
-        entries: &[(String, Option<String>, Option<String>, Option<String>, String)],
-    ) -> Result<()> {
-        let mut conn = match self.conn.lock() {
-            Ok(c) => c,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        let tx = conn.transaction()?;
-        {
-            let mut stmt = tx.prepare(
-                "UPDATE local_copy_files
-                 SET project_id = ?2, folder_id = ?3, title = ?4, kind = ?5
-                 WHERE item_id = ?1
-                   AND (project_id IS NOT ?2 OR folder_id IS NOT ?3 OR title IS NOT ?4 OR kind IS NOT ?5)",
-            )?;
-            for (key, project_id, folder_id, title, kind) in entries {
-                stmt.execute(params![key, project_id, folder_id, title, kind])?;
-            }
-        }
-        tx.commit()
-    }
-
-    /// Rows for the search catalog (signed in): text files the web app described.
-    /// `(key, path, project_id, folder_id, title, kind)`; image and Word copy rows are left out.
-    #[allow(clippy::type_complexity)]
-    pub fn search_local_copy_rows(
-        &self,
-    ) -> Result<Vec<(String, String, Option<String>, Option<String>, Option<String>, String)>> {
-        let conn = match self.conn.lock() {
-            Ok(c) => c,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        let mut stmt = conn.prepare(
-            "SELECT item_id, path, project_id, folder_id, title, kind FROM local_copy_files
-             WHERE kind IS NOT NULL AND kind <> 'image' AND path NOT LIKE '%.docx'",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get(2)?,
-                row.get(3)?,
-                row.get(4)?,
-                row.get(5)?,
-            ))
-        })?;
-        rows.collect()
-    }
-
-    /// How the local copy rows look to the search catalog:
-    /// `(text files with a project, text files without one, rows the web app hasn't described yet)`.
-    pub fn search_local_copy_counts(&self) -> Result<(i64, i64, i64)> {
-        let conn = match self.conn.lock() {
-            Ok(c) => c,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        conn.query_row(
-            "SELECT
-               COALESCE(SUM(CASE WHEN kind IS NOT NULL AND kind <> 'image' AND project_id IS NOT NULL THEN 1 ELSE 0 END), 0),
-               COALESCE(SUM(CASE WHEN kind IS NOT NULL AND kind <> 'image' AND project_id IS NULL THEN 1 ELSE 0 END), 0),
-               COALESCE(SUM(CASE WHEN kind IS NULL AND path NOT LIKE '%.docx' THEN 1 ELSE 0 END), 0)
-             FROM local_copy_files",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
     }
 
     /// `(id, parent_id, deleted_at)` of every folder, for working out an item's project.
@@ -3103,5 +3211,139 @@ mod tests {
         db.delete_item(&item.id).unwrap();
         let update_err = db.update_card_fields(&card);
         assert!(update_err.is_err());
+    }
+
+    /// A library file whose `items` table has the text in the middle, as before 2026-12-31, with a
+    /// source that has a highlight and a card.
+    fn old_library(path: &std::path::Path, extra_column: Option<&str>) -> String {
+        let db = Database::open(path).unwrap();
+        let project = db.create_folder("P", None).unwrap();
+        let group = db.create_folder("G", Some(&project.id)).unwrap();
+        let item = db
+            .save_item(SaveItemRequest {
+                folder_id: group.id.clone(),
+                kind: "web".to_string(),
+                title: "Turbo".to_string(),
+                source_url: None,
+                canonical_url: None,
+                status: "saved".to_string(),
+                error: None,
+                markdown: Some("Long text ".repeat(5000)),
+                meta: None,
+                note: Some("mine".to_string()),
+                position: None,
+            })
+            .unwrap();
+        db.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO highlights (id, item_id, kind, quote, prefix, suffix, start_offset, end_offset, cited, created_at, updated_at)
+                 VALUES ('h1', ?1, 'text', 'Long', '', '', 0, 4, '[]', '2026-01-01', '2026-01-01')",
+                params![item.id],
+            )?;
+            let mut columns: Vec<String> = ITEMS_TABLE_COLUMNS
+                .trim()
+                .split(",\n")
+                .map(|c| c.trim().to_string())
+                .collect();
+            let text = columns.pop().unwrap();
+            columns.insert(8, text);
+            columns.extend(extra_column.map(str::to_string));
+            conn.execute_batch(&format!(
+                "PRAGMA foreign_keys = OFF;
+                 CREATE TABLE old_items ({});
+                 INSERT INTO old_items ({ITEM_SELECT_COLS}) SELECT {ITEM_SELECT_COLS} FROM items;
+                 DROP TABLE items;
+                 ALTER TABLE old_items RENAME TO items;
+                 PRAGMA foreign_keys = ON;",
+                columns.join(", ")
+            ))
+        })
+        .unwrap();
+        item.id
+    }
+
+    fn item_columns(db: &Database) -> Vec<String> {
+        db.with_conn(|conn| {
+            let mut stmt = conn.prepare("PRAGMA table_info(items)")?;
+            let names = stmt.query_map([], |row| row.get::<_, String>(1))?;
+            names.collect()
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn opening_an_old_library_moves_the_text_last_and_keeps_everything() {
+        let dir = std::env::temp_dir().join(format!("sourcefold-text-last-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("library.db");
+        let id = old_library(&path, None);
+
+        let db = Database::open(&path).unwrap();
+        assert_eq!(item_columns(&db).last().map(String::as_str), Some("markdown"));
+        let item = db.get_item(&id).unwrap();
+        assert_eq!(item.title, "Turbo");
+        assert_eq!(item.note.as_deref(), Some("mine"));
+        assert_eq!(item.markdown.unwrap(), "Long text ".repeat(5000));
+        assert_eq!(db.get_highlights_for_item(&id).unwrap().len(), 1);
+        let indexes: i64 = db
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN
+                     ('idx_items_folder_id', 'idx_items_canonical_url', 'idx_items_status', 'idx_items_live')",
+                    [],
+                    |r| r.get(0),
+                )
+            })
+            .unwrap();
+        assert_eq!(indexes, 4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_library_with_an_unknown_column_is_left_as_it_is() {
+        let dir = std::env::temp_dir().join(format!("sourcefold-text-last-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("library.db");
+        let id = old_library(&path, Some("from_the_future TEXT"));
+
+        let db = Database::open(&path).unwrap();
+        assert_eq!(item_columns(&db).last().map(String::as_str), Some("from_the_future"));
+        assert_eq!(db.get_item(&id).unwrap().markdown.unwrap().len(), 50_000);
+        assert_eq!(db.get_highlights_for_item(&id).unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lists_say_whether_a_source_has_text_without_sending_it() {
+        let db = Database::open_in_memory().unwrap();
+        let project = db.create_folder("P", None).unwrap();
+        let group = db.create_folder("G", Some(&project.id)).unwrap();
+        for (title, text) in [("Full", Some("Text")), ("Blank", Some("")), ("None", None)] {
+            db.save_item(SaveItemRequest {
+                folder_id: group.id.clone(),
+                kind: "web".to_string(),
+                title: title.to_string(),
+                source_url: None,
+                canonical_url: None,
+                status: "saved".to_string(),
+                error: None,
+                markdown: text.map(str::to_string),
+                meta: None,
+                note: None,
+                position: None,
+            })
+            .unwrap();
+        }
+        for list in [
+            db.get_item_summaries(&group.id).unwrap(),
+            db.list_project_items(&project.id).unwrap(),
+        ] {
+            assert_eq!(list.len(), 3);
+            for item in list {
+                assert_eq!(item.markdown, None);
+                assert_eq!(item.has_text, item.title == "Full", "{}", item.title);
+                assert_eq!(db.get_item(&item.id).unwrap().has_text, item.has_text);
+            }
+        }
     }
 }

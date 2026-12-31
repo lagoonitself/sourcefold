@@ -4,7 +4,7 @@
   "display_name": "Sourcefold",
   "version": "0.7.1",
   "description": "Read, add and organize your Sourcefold research library from Claude.",
-  "long_description": "Lets Claude work with your Sourcefold library the way you do: list projects, groups and sources, read sources in parts, search inside them, add YouTube videos and playlists, articles, PDFs and more, move, rename and delete things, highlight passages, write notes and save to Google Drive.\n\nIf the Sourcefold desktop app is signed in on this computer, Claude uses its sign-in and nothing needs to be filled in. That sign-in lasts about an hour after the app was last open, because only the running app renews it. To use Claude while the app stays closed, create an access token on the Sourcefold website (Settings → Create token) and paste it below.\n\nWith the desktop app open, Claude can also search inside your sources, open things in the app for you, and save paid Substack posts you subscribe to.",
+  "long_description": "Lets Claude work with your Sourcefold library the way you do: list projects, groups and sources, read sources in parts, search inside them, add YouTube videos and playlists, articles, PDFs and more, move, rename and delete things, highlight passages and write notes.\n\nEverything stays on this computer: Claude talks to the Sourcefold desktop app, which must be open. There is nothing to sign in to and nothing to fill in.",
   "author": {
     "name": "Sourcefold",
     "url": "https://github.com/lagoonitself/sourcefold"
@@ -18,38 +18,18 @@
   "icon": "icon.png",
   "license": "MIT",
   "keywords": ["research", "sources", "youtube", "notes", "highlights", "reading"],
-  "privacy_policies": ["https://github.com/lagoonitself/sourcefold/blob/main/PRIVACY.md"],
   "server": {
     "type": "node",
     "entry_point": "server/index.mjs",
     "mcp_config": {
       "command": "node",
-      "args": ["${__dirname}/server/index.mjs"],
-      "env": {
-        "SOURCEFOLD_WEB_URL": "${user_config.web_url}",
-        "SOURCEFOLD_TOKEN": "${user_config.api_token}"
-      }
-    }
-  },
-  "user_config": {
-    "api_token": {
-      "type": "string",
-      "title": "Access token (optional)",
-      "description": "Leave empty to use the Sourcefold desktop app's sign-in on this computer (it needs the app opened within the last hour). A token works while the app is closed: create one on the Sourcefold website, Settings → Create token.",
-      "sensitive": true,
-      "required": false
-    },
-    "web_url": {
-      "type": "string",
-      "title": "Website address (optional)",
-      "description": "Only needed with an access token, if your Sourcefold website isn't the default one.",
-      "required": false
+      "args": ["${__dirname}/server/index.mjs"]
     }
   },
   "tools": [
     {
       "name": "get_status",
-      "description": "Shows who Sourcefold is signed in as on this computer, whether the Sourcefold desktop app is open (and its mode), and the Google Drive state (connected, how many changes are not saved yet)."
+      "description": "Says whether the Sourcefold desktop app is open on this computer, and its version."
     },
     {
       "name": "list_projects",
@@ -129,7 +109,7 @@
     },
     {
       "name": "remove_text",
-      "description": "Cuts text the user doesn't want out of a saved source (an article, transcript, web page, PDF or thread), like the Remove text mode of the desktop reader: the source's file, its Drive copy and the reader all change."
+      "description": "Cuts text the user doesn't want out of a saved source (an article, transcript, web page, PDF or thread), like the Remove text mode of the desktop reader: the source's file and the reader change."
     },
     {
       "name": "undo_remove_text",
@@ -144,16 +124,8 @@
       "description": "Checks an add_links job."
     },
     {
-      "name": "cancel_waiting_links",
-      "description": "Cancels open link queue rows that have not finished saving."
-    },
-    {
       "name": "list_collection",
       "description": "Lists the videos of a YouTube playlist or channel (newest first for channels) or the posts of a Substack publication (with date and paid/free), without saving anything."
-    },
-    {
-      "name": "save_to_drive",
-      "description": "Saves the library's changes to the user's Google Drive now (the files and folders Sourcefold keeps there)."
     },
     {
       "name": "add_image",
@@ -201,7 +173,7 @@
     }
   ],
   "compatibility": {
-    "platforms": ["win32", "darwin"],
+    "platforms": ["linux", "darwin", "win32"],
     "runtimes": {
       "node": ">=18.0.0"
     }

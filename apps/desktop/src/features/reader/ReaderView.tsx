@@ -35,8 +35,10 @@ import {
   ContentsList,
   ContentsRail,
   FootnotePeek,
+  MinutesLeft,
+  ProgressLabel,
+  ProgressLine,
   Sidenotes,
-  progressLabel,
 } from "./ReaderMargins";
 import { ReaderSettingsPopover } from "./ReaderSettings";
 import { buildReaderHeader, calculateReadingTime } from "./reader-meta";
@@ -142,12 +144,12 @@ export function ReaderView({
   const menuHighlight = highlights?.menu
     ? highlights.highlights.find((h) => h.id === highlights.menu?.id)
     : undefined;
-  const readingTime = body ? calculateReadingTime(body) : null;
+  const readingTime = React.useMemo(() => (body ? calculateReadingTime(body) : null), [body]);
   const lang = readerLang(item.meta, (parsed?.frontMatter ?? {}) as Record<string, unknown>);
 
   // The margins: contents on the left, footnotes on the right, when the sheet has room.
   const hasOutline = Boolean(flow && flow.outline.length >= 2);
-  const hasNotes = bodyHtml.includes('class="fn-ref"');
+  const hasNotes = React.useMemo(() => bodyHtml.includes('class="fn-ref"'), [bodyHtml]);
   const contentsFit = fill ? sheetWidth >= FILL_CONTENTS_MIN : leftWidth >= CONTENTS_TRACK_MIN;
   const railShown = Boolean(flow) && !focusMode && hasOutline && prefs.contents && contentsFit;
   const sidenotesShown = !focusMode && hasNotes && rightWidth >= NOTES_TRACK_MIN;
@@ -276,17 +278,7 @@ export function ReaderView({
           focusMode && !toolbarRevealed && "hidden",
         )}
       >
-        {flow && state.status === "ready" && bodyHtml && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 -bottom-px h-[2px]"
-          >
-            <div
-              className="h-full origin-left bg-foreground/60"
-              style={{ transform: `scaleX(${flow.progress})` }}
-            />
-          </div>
-        )}
+        {flow && state.status === "ready" && bodyHtml && <ProgressLine flow={flow} />}
         {/* Left: Close button, Source Tile, Source name, "3 of 24" with prev/next */}
         <div className="flex items-center gap-2 overflow-hidden mr-3">
           {onClose && (
@@ -345,11 +337,7 @@ export function ReaderView({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          {flow?.minutesLeft && state.status === "ready" && (
-            <span className="mr-1.5 hidden whitespace-nowrap text-[12.5px] tabular-nums text-muted-foreground @[760px]/reader:inline">
-              {flow.minutesLeft} min left
-            </span>
-          )}
+          {flow && state.status === "ready" && <MinutesLeft flow={flow} />}
 
           {find && (
             <Button
@@ -392,7 +380,9 @@ export function ReaderView({
                 >
                   <div className="mb-1 flex items-baseline justify-between px-2 pt-1 text-[12px] leading-4 text-muted-foreground">
                     <span className="font-medium">Contents</span>
-                    <span className="tabular-nums">{progressLabel(flow)}</span>
+                    <span className="tabular-nums">
+                      <ProgressLabel flow={flow} />
+                    </span>
                   </div>
                   <ContentsList
                     flow={flow}

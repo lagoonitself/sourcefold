@@ -24,7 +24,7 @@ export interface AddImageButtonProps {
   asMenuItem?: boolean;
 }
 
-/** Adds picked images to the group: on this computer offline, in the account when signed in. */
+/** Adds picked images to the group: saved on this computer. */
 export function AddImageButton({
   folderId,
   isFocusedRegion,

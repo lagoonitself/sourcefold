@@ -1,45 +1,36 @@
 import { defineConfig } from "wxt";
 
-// The Content Worker (source text in R2) is fetched from the background, so its origin must be in
-// host_permissions. Release builds set WXT_SOURCEFOLD_CONTENT_URL; unset or not a URL adds nothing.
-function contentOrigin(): string[] {
-  const raw = (process.env.WXT_SOURCEFOLD_CONTENT_URL ?? "").trim();
-  try {
-    const url = new URL(raw);
-    return url.protocol === "https:" || url.hostname === "localhost" || url.hostname === "127.0.0.1"
-      ? [`${url.origin}/*`]
-      : [];
-  } catch {
-    return [];
-  }
-}
+// Fixes the extension's ID in Chrome and Chromium, which the desktop app allows by name.
+const CHROMIUM_KEY =
+  "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAozJcixp3JSIVwGmPY6WuKzVUiMzNm0lsMdQXKzAPGk2j3gjxVTC/rZkYlxwrCxlkUfx/UJn89C1OBDpKxM1evVQGY2jqu/0cFhl/ymLcBQX6jXkWwI+FasbXoAWdu5LdLUIw4gkkcgwb1uzLEAsKejrTq5gdFiW4X73ZWuPhpmdQ3mdbWDiMSw9hks7u78FiOx1MnZmMkSZdDqdGxeWLgtIdsblaK8LkcUF/g+yBwoSy8lq6VMnJQ8jEgtFIgsamBL+hKbDKTefLucMxDTIEcNslE4al/oKfMgf7ZIzo20Nt9XV2NVB/7ROn32u9bHkxtlZv4vrqk/oJd1uxCZym8QIDAQAB";
+/** The ID in Zen and Firefox: `GECKO_EXTENSION_ID` in the desktop app's native_installer.rs. */
+const GECKO_ID = "sourcefold@local";
 
 // See https://wxt.dev/api/config.html
 export default defineConfig({
   modules: ["@wxt-dev/module-react"],
-  manifest: {
+  manifest: ({ browser }) => ({
+    ...(browser === "firefox"
+      ? {
+          browser_specific_settings: {
+            gecko: {
+              id: GECKO_ID,
+              strict_min_version: "128.0",
+              data_collection_permissions: { required: ["none"] },
+            },
+          },
+        }
+      : { key: CHROMIUM_KEY }),
     name: "Sourcefold",
     description:
       "Save web pages, YouTube transcripts, Reddit, Hacker News, Bluesky, Substack, Grokipedia and X posts to your Sourcefold folders.",
     version: "0.7.1",
-    key: "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAozJcixp3JSIVwGmPY6WuKzVUiMzNm0lsMdQXKzAPGk2j3gjxVTC/rZkYlxwrCxlkUfx/UJn89C1OBDpKxM1evVQGY2jqu/0cFhl/ymLcBQX6jXkWwI+FasbXoAWdu5LdLUIw4gkkcgwb1uzLEAsKejrTq5gdFiW4X73ZWuPhpmdQ3mdbWDiMSw9hks7u78FiOx1MnZmMkSZdDqdGxeWLgtIdsblaK8LkcUF/g+yBwoSy8lq6VMnJQ8jEgtFIgsamBL+hKbDKTefLucMxDTIEcNslE4al/oKfMgf7ZIzo20Nt9XV2NVB/7ROn32u9bHkxtlZv4vrqk/oJd1uxCZym8QIDAQAB",
-    permissions: [
-      "storage",
-      "activeTab",
-      "scripting",
-      "contextMenus",
-      "alarms",
-      "nativeMessaging",
-      "identity",
-    ],
-    // The account (Supabase, Google Drive) and what the background fetches to save: Grokipedia
-    // articles, and the pictures in X and Substack posts it copies into Drive.
+    permissions: ["storage", "activeTab", "scripting", "contextMenus", "alarms", "nativeMessaging"],
+    // The desktop app, and what the extension reads to save: Grokipedia articles, and the
+    // pictures in X and Substack posts.
     host_permissions: [
       "http://127.0.0.1:23456/*",
-      "https://*.supabase.co/*",
-      "https://www.googleapis.com/*",
       "https://grokipedia.com/*",
-      // X posts open in a tab and are read there, so no Allow click is needed for them.
       "https://x.com/*",
       "https://twitter.com/*",
       "https://cdn.syndication.twimg.com/*",
@@ -48,7 +39,6 @@ export default defineConfig({
       "https://video.twimg.com/*",
       "https://substackcdn.com/*",
       "https://substack-post-media.s3.amazonaws.com/*",
-      ...contentOrigin(),
     ],
     optional_host_permissions: ["https://*/*", "http://*/*"],
     action: {
@@ -65,5 +55,5 @@ export default defineConfig({
         description: "Open Sourcefold",
       },
     },
-  },
+  }),
 });

@@ -3,15 +3,15 @@ use serde_json::Value;
 use crate::db::Database;
 use crate::models::{NativeHostStatus, Settings};
 use crate::native_installer;
+use crate::service;
+use tauri_plugin_opener::OpenerExt;
 
 #[tauri::command]
 pub async fn get_settings(db: State<'_, Database>) -> Result<Settings, String> {
     let storage_dir = db.get_setting("storage_dir")
         .map_err(|e| e.to_string())?
         .unwrap_or_else(|| {
-            dirs::document_dir()
-                .unwrap_or_else(|| std::path::PathBuf::from("."))
-                .join("Sourcefold")
+            crate::paths::default_storage_dir()
                 .to_string_lossy()
                 .to_string()
         });
@@ -74,4 +74,13 @@ pub async fn get_native_host_status() -> Result<NativeHostStatus, String> {
             Some("Native host manifest not registered".to_string())
         },
     })
+}
+
+#[tauri::command]
+pub async fn open_storage_folder(app: tauri::AppHandle, db: State<'_, Database>) -> Result<(), String> {
+    let root = service::resolve_storage_dir(&db);
+    std::fs::create_dir_all(&root).map_err(|e| format!("Couldn't create the folder: {}", e))?;
+    app.opener()
+        .open_path(root.to_string_lossy(), None::<&str>)
+        .map_err(|e| e.to_string())
 }

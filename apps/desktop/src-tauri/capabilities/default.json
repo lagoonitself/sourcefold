@@ -8,8 +8,6 @@
     "core:window:allow-start-dragging",
     "core:window:allow-set-fullscreen",
     "opener:default",
-    "dialog:default",
-    "updater:default",
-    "process:allow-restart"
+    "dialog:default"
   ]
 }

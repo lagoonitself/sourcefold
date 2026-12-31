@@ -12,7 +12,7 @@ import type { Item } from "@/lib/types";
 // YouTube videos, web pages, Reddit, Hacker News, Bluesky and PDFs are fetched by this computer
 // (the Rust `web_fetch` command, so YouTube and Reddit see the user's own connection, not a cloud
 // server), converted here with the shared extractors, and saved through the normal capture path:
-// to the web account when signed in, to disk offline.
+// to disk.
 
 export type SaveSourceOutcome =
   | { kind: "saved"; title: string; item: Item }

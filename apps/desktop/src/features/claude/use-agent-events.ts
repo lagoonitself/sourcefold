@@ -15,6 +15,8 @@ export interface AgentEventHandlers {
 /**
  * Listens for what the Sourcefold MCP server asks of the app (Rust side: `agent.rs`):
  * `agent-changed` reloads the library, `agent-show` opens a group, a source or a highlight.
+ * `data-changed` is the same reload for saves from the browser extension (`server.rs`, or the
+ * native messaging process writing to the database).
  * Does nothing outside the desktop app.
  */
 export function useAgentEvents(handlers: AgentEventHandlers) {
@@ -67,14 +69,13 @@ export function useAgentEvents(handlers: AgentEventHandlers) {
       }
     };
 
+    const reload = () => window.dispatchEvent(new Event("sourcefold:refresh"));
+
     void (async () => {
       const { listen } = await import("@tauri-apps/api/event");
       const subscriptions = await Promise.all([
-        listen("agent-changed", () => {
-          // The app's folder and item reload, the highlights and Drive status all run on this
-          // event, in signed-in and offline mode alike.
-          window.dispatchEvent(new Event("sourcefold:refresh"));
-        }),
+        listen("agent-changed", reload),
+        listen("data-changed", reload),
         listen<unknown>("agent-show", (event) => void handleShow(event.payload)),
       ]);
       if (disposed) subscriptions.forEach((fn) => fn());

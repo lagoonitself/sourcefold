@@ -18,6 +18,7 @@ export interface OpenableItem {
   source_url?: string | null;
   canonical_url?: string | null;
   markdown?: string | null;
+  has_text?: boolean;
   status?: string | null;
 }
 
@@ -32,8 +33,8 @@ export function linkOfItem(
 /** True when the reader can show this source (its text is loaded when the reader opens). */
 export function opensInReader(item: OpenableItem): boolean {
   if (READER_KINDS.has(item.kind)) return true;
-  // A kind added later still shows in the reader when its text is already at hand.
-  return item.kind !== "image" && Boolean(item.markdown && item.markdown.trim());
+  // A kind added later still shows in the reader when it has text.
+  return item.kind !== "image" && Boolean(item.has_text || item.markdown?.trim());
 }
 
 /**

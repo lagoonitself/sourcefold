@@ -19,10 +19,10 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tiny_http::{Header, Method, Response};
 
+use crate::agent_library;
 use crate::db::Database;
 use crate::search::query::SearchRequest;
 use crate::server::{forbidden_response, get_header, json_response};
-use crate::session;
 
 pub const AGENT_FILE_NAME: &str = "agent.json";
 const ROUTE_PREFIX: &str = "/api/agent/";
@@ -73,7 +73,7 @@ pub fn agent_file_path() -> PathBuf {
             return p.clone();
         }
     }
-    session::app_data_dir().join(AGENT_FILE_NAME)
+    crate::paths::app_data_dir().join(AGENT_FILE_NAME)
 }
 
 /// Writes `{ port, key, version }` through a temporary file, so a reader never sees half of it.
@@ -230,40 +230,8 @@ struct SubstackBody {
     with_cookie: Option<bool>,
 }
 
-fn mode_of(db: &Arc<Mutex<Database>>) -> &'static str {
-    let offline = {
-        let guard = match db.lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        };
-        guard
-            .get_setting("offline_mode")
-            .ok()
-            .flatten()
-            .map(|v| v == "true")
-            .unwrap_or(false)
-    };
-    if offline {
-        "offline"
-    } else if session::load_session().is_some() {
-        "signed_in"
-    } else {
-        "signed_out"
-    }
-}
-
-fn status_reply(db: &Arc<Mutex<Database>>) -> Response<Cursor<Vec<u8>>> {
-    let session = session::load_session();
-    json_response(
-        200,
-        json!({
-            "version": env!("CARGO_PKG_VERSION"),
-            "mode": mode_of(db),
-            "supabase_url": session.as_ref().map(|s| s.supabase_url.clone()),
-            "email": session.as_ref().and_then(|s| s.email.clone()),
-        }),
-        None,
-    )
+fn status_reply() -> Response<Cursor<Vec<u8>>> {
+    json_response(200, json!({ "version": env!("CARGO_PKG_VERSION") }), None)
 }
 
 fn search_reply(ctx: &AgentContext, body: &[u8]) -> Response<Cursor<Vec<u8>>> {
@@ -374,6 +342,7 @@ pub fn handle(
     db: &Arc<Mutex<Database>>,
     method: &Method,
     path: &str,
+    query: &str,
     body: &[u8],
     headers: &[Header],
 ) -> Response<Cursor<Vec<u8>>> {
@@ -386,6 +355,15 @@ pub fn handle(
     }
 
     let route = path.strip_prefix(ROUTE_PREFIX).unwrap_or("");
+    if let Some(route) = route.strip_prefix("library/") {
+        // A clone shares the connection; holding `db`'s own lock would hold up the extension's
+        // requests while a page downloads.
+        let db = match db.lock() {
+            Ok(g) => g.clone(),
+            Err(p) => p.into_inner().clone(),
+        };
+        return agent_library::handle(&db, method, route, query, body);
+    }
     let expected = match route {
         "status" => Method::Get,
         "search" | "show" | "changed" | "substack-fetch" => Method::Post,
@@ -396,7 +374,7 @@ pub fn handle(
     }
 
     match route {
-        "status" => status_reply(db),
+        "status" => status_reply(),
         "search" => search_reply(ctx, body),
         "show" => show_reply(ctx, body),
         "changed" => changed_reply(ctx, body),
@@ -480,7 +458,7 @@ mod tests {
         body: &str,
         headers: &[Header],
     ) -> (u16, Value, Vec<String>) {
-        let response = handle(ctx, db, &method, path, body.as_bytes(), headers);
+        let response = handle(ctx, db, &method, path, "", body.as_bytes(), headers);
         let status = response.status_code().0;
         let names: Vec<String> =
             response.headers().iter().map(|h| h.field.as_str().as_str().to_ascii_lowercase()).collect();
@@ -557,48 +535,25 @@ mod tests {
     }
 
     #[test]
-    fn status_reports_the_mode_and_sign_in() {
-        let _guard = session::TEST_SESSION_MUTEX.lock().unwrap();
+    fn status_reports_the_version() {
         let (ctx, _host, db) = setup();
-        let dir = std::env::temp_dir().join(format!("sf_agent_status_{}", uuid::Uuid::new_v4()));
-        let session_file = dir.join("session.json");
-        session::set_session_path_override(Some(session_file.clone()));
-
         let (status, body, _) = call(&ctx, &db, Method::Get, "/api/agent/status", "", &auth());
         assert_eq!(status, 200);
-        assert_eq!(
-            body,
-            json!({
-                "version": env!("CARGO_PKG_VERSION"),
-                "mode": "signed_out",
-                "supabase_url": null,
-                "email": null,
-            })
-        );
+        assert_eq!(body, json!({ "version": env!("CARGO_PKG_VERSION") }));
+    }
 
-        let sess = session::test_session();
-        session::save_session_to(&session_file, &sess).unwrap();
-        let (_, body, _) = call(&ctx, &db, Method::Get, "/api/agent/status", "", &auth());
-        assert_eq!(body["mode"], "signed_in");
-        assert_eq!(body["supabase_url"], "https://project.supabase.co");
-        assert_eq!(body["email"], "user@example.com");
-
-        // Offline wins even when a session file is still there.
-        db.lock().unwrap().set_setting("offline_mode", "true").unwrap();
-        let (_, body, _) = call(&ctx, &db, Method::Get, "/api/agent/status", "", &auth());
-        assert_eq!(body["mode"], "offline");
-
-        session::clear_session_from(&session_file).unwrap();
-        let (_, body, _) = call(&ctx, &db, Method::Get, "/api/agent/status", "", &auth());
-        assert_eq!(body["mode"], "offline");
-        assert_eq!(body["email"], Value::Null);
-
-        db.lock().unwrap().set_setting("offline_mode", "false").unwrap();
-        let (_, body, _) = call(&ctx, &db, Method::Get, "/api/agent/status", "", &auth());
-        assert_eq!(body["mode"], "signed_out");
-
-        session::set_session_path_override(None);
-        let _ = std::fs::remove_dir_all(&dir);
+    #[test]
+    fn the_library_needs_the_key_and_no_origin() {
+        let (ctx, _host, db) = setup();
+        let path = "/api/agent/library/folders";
+        let (status, body, _) = call(&ctx, &db, Method::Get, path, "", &auth());
+        assert_eq!(status, 200);
+        assert!(body["data"].is_array());
+        let none = vec![header("Host", "127.0.0.1:23456")];
+        assert_eq!(call(&ctx, &db, Method::Get, path, "", &none).0, 403);
+        let mut page = auth();
+        page.push(header("Origin", "http://localhost:3000"));
+        assert_eq!(call(&ctx, &db, Method::Get, path, "", &page).0, 403);
     }
 
     #[test]

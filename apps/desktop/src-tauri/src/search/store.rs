@@ -180,6 +180,7 @@ CREATE TABLE IF NOT EXISTS passages (
 );
 CREATE INDEX IF NOT EXISTS idx_passages_item ON passages(item_id);
 CREATE INDEX IF NOT EXISTS idx_passages_hash ON passages(text_hash);
+CREATE INDEX IF NOT EXISTS idx_passages_marked ON passages(type) WHERE type <> 'body';
 CREATE VIRTUAL TABLE IF NOT EXISTS passages_fts USING fts5(
     text, heading, content='passages', content_rowid='id',
     tokenize='porter unicode61 remove_diacritics 2'
@@ -547,13 +548,15 @@ impl SearchStore {
             let Some(handle) = self.handle(&project, false)? else { continue };
             let remaining = (limit - out.len()) as i64;
             let rows = handle.with_read(|conn| {
-                let mut stmt = conn.prepare(
+                // In id order, so it stops at the limit instead of sorting every passage left.
+                let mut stmt = conn.prepare_cached(
                     "SELECT p.text_hash, s.title, p.text
                      FROM passages p JOIN sources s ON s.item_id = p.item_id
                      WHERE NOT EXISTS
                        (SELECT 1 FROM vectors v WHERE v.text_hash = p.text_hash AND v.model = ?1)
-                     GROUP BY p.text_hash
-                     ORDER BY MIN(p.id)
+                       AND NOT EXISTS
+                       (SELECT 1 FROM passages q WHERE q.text_hash = p.text_hash AND q.id < p.id)
+                     ORDER BY p.id
                      LIMIT ?2",
                 )?;
                 let rows = stmt.query_map(params![model, remaining], |row| {
@@ -727,7 +730,7 @@ fn default_dir() -> PathBuf {
     }
     #[cfg(not(test))]
     {
-        crate::session::app_data_dir().join("search")
+        crate::paths::app_data_dir().join("search")
     }
 }
 

@@ -3,9 +3,16 @@ import {
   A_TAG,
   ALT_ATTR,
   BR_TAG,
+  BUTTON_TAG,
   DATETIME_ATTR,
   HREF_ATTR,
   IMG_TAG,
+  NEW_NAME_SELECTOR,
+  NEW_PHOTO_IMG_SELECTOR,
+  NEW_POST_AVATAR_SELECTOR,
+  NEW_POST_TEXT_SELECTOR,
+  NEW_QUOTED_POST_SELECTOR,
+  NEW_VIDEO_SELECTOR,
   PERMALINK_SELECTOR,
   POST_CONTAINER_SELECTOR,
   PROFILE_LINK_SELECTOR,
@@ -372,7 +379,7 @@ function extractTweetText(tweetTextEl: Element): string {
 
       // Skip the "Show more" button/link inside tweetText so the literal text "Show more" isn't appended.
       // Note: The post text may be truncated if not expanded.
-      if (matchesSelector(el, SHOW_MORE_SELECTOR)) {
+      if (tag === BUTTON_TAG || matchesSelector(el, SHOW_MORE_SELECTOR)) {
         return "";
       }
 
@@ -422,6 +429,99 @@ function extractTweetText(tweetTextEl: Element): string {
   return raw.replace(/\r\n/g, "\n").trim();
 }
 
+/** One post read from the page, before the thread is put together. */
+interface ArticleCandidate {
+  statusId: string | null;
+  handle: string;
+  authorName: string;
+  authorUrl: string;
+  postedAt: string | null;
+  text: string;
+  media: XMedia[];
+  hasOwnTimeWithoutWrappingLink: boolean;
+}
+
+// X's IDs count up from the first post until this one; later IDs hold the time they were made.
+const LAST_SEQUENTIAL_ID = 30_000_000_000n;
+const X_EPOCH_MS = 1_288_834_974_657n;
+
+// The time a post was made. The new markup has no <time>, only "2:20 AM · Mar 22, 2006" or "Dec 22",
+// so it comes from the ID; the few posts older than that (before November 2010) use the text.
+export function postedAtFromStatusId(statusId: string, visibleTime: string): string | null {
+  const id = BigInt(statusId);
+  if (id > LAST_SEQUENTIAL_ID) {
+    return new Date(Number((id >> 22n) + X_EPOCH_MS)).toISOString();
+  }
+  const [first = "", second] = visibleTime.split("·").map((part) => part.trim());
+  const parsed = new Date(second ? `${second} ${first}` : first);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
+// Reads one post in the markup without data-testid. Null when the article isn't such a post.
+function readNewMarkupPost(article: Element): ArticleCandidate | null {
+  const isOwn = (el: Element) => {
+    const quote = el.closest(NEW_QUOTED_POST_SELECTOR);
+    if (quote && article.contains(quote)) return false;
+    return el.closest("article") === article;
+  };
+  const own = (selector: string) => Array.from(article.querySelectorAll(selector)).filter(isOwn);
+
+  if (own(NEW_POST_AVATAR_SELECTOR).length === 0) return null;
+
+  const isInText = (el: Element) => el.closest(NEW_POST_TEXT_SELECTOR) !== null;
+
+  // The post's own link: /<handle>/status/<id>, without /photo/1 or /analytics behind it.
+  let handle: string | null = null;
+  let statusId: string | null = null;
+  let visibleTime = "";
+  for (const link of own(PERMALINK_SELECTOR)) {
+    if (isInText(link)) continue;
+    const match = /^(?:https:\/\/(?:x|twitter)\.com)?\/(\w+)\/status\/(\d+)$/.exec(
+      link.getAttribute(HREF_ATTR) ?? "",
+    );
+    if (!match || match[1] === "i") continue;
+    handle = match[1]!;
+    statusId = match[2]!;
+    visibleTime = link.textContent?.trim() ?? "";
+    break;
+  }
+  if (!handle || !statusId) return null;
+
+  const profilePath = `/${handle.toLowerCase()}`;
+  const nameEl = own(PROFILE_LINK_SELECTOR)
+    .filter((link) => !isInText(link))
+    .filter((link) => link.getAttribute(HREF_ATTR)?.toLowerCase() === profilePath)
+    .map((link) => link.querySelector(NEW_NAME_SELECTOR))
+    .find((el) => el !== null);
+  const authorName = nameEl ? extractTextWithEmojis(nameEl).replace(/\s+/g, " ").trim() : "";
+
+  const media: XMedia[] = [];
+  for (const el of own(`${NEW_PHOTO_IMG_SELECTOR}, ${NEW_VIDEO_SELECTOR}, video`)) {
+    const tag = el.tagName.toLowerCase();
+    if (tag === "video") {
+      const gifUrl = extractGifVideoUrl(el);
+      if (gifUrl) media.push({ type: "gif", url: gifUrl, alt: null });
+    } else if (tag === IMG_TAG) {
+      const url = convertPhotoUrl(el.getAttribute("src") ?? "");
+      if (url) media.push({ type: "photo", url, alt: extractPhotoAlt(el) });
+    } else if (!containsOrIsGif(el)) {
+      media.push({ type: "video", durationSeconds: null });
+    }
+  }
+
+  const textEl = own(NEW_POST_TEXT_SELECTOR)[0];
+  return {
+    statusId,
+    handle,
+    authorName: authorName || handle,
+    authorUrl: `https://x.com/${handle}`,
+    postedAt: postedAtFromStatusId(statusId, visibleTime),
+    text: textEl ? extractTweetText(textEl) : "",
+    media: normalizeXMedia(media),
+    hasOwnTimeWithoutWrappingLink: false,
+  };
+}
+
 // Reads the open X status page and returns the target post plus the author's own connected thread.
 export function extractXThread(doc: Document, pageUrl: string): XExtractResult {
   try {
@@ -431,17 +531,6 @@ export function extractXThread(doc: Document, pageUrl: string): XExtractResult {
     }
 
     const articles = Array.from(doc.querySelectorAll(POST_CONTAINER_SELECTOR));
-
-    interface ArticleCandidate {
-      statusId: string | null;
-      handle: string;
-      authorName: string;
-      authorUrl: string;
-      postedAt: string | null;
-      text: string;
-      media: XMedia[];
-      hasOwnTimeWithoutWrappingLink: boolean;
-    }
 
     const candidates: ArticleCandidate[] = [];
 
@@ -481,6 +570,14 @@ export function extractXThread(doc: Document, pageUrl: string): XExtractResult {
         media,
         hasOwnTimeWithoutWrappingLink,
       });
+    }
+
+    // No post in the markup with data-testid: read the newer one.
+    if (articles.length === 0) {
+      for (const article of Array.from(doc.querySelectorAll("article"))) {
+        const post = readNewMarkupPost(article);
+        if (post) candidates.push(post);
+      }
     }
 
     // If no own status id is found for an article and the page has exactly one such article

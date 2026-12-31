@@ -1,21 +1,17 @@
 import * as React from "react";
 import {
   BookOpenText,
+  Bot,
   Check,
   CircleAlert,
   Laptop,
-  Loader2,
-  LogOut,
   Moon,
   Newspaper,
   Palette,
   ScrollText,
   Search,
   SlidersHorizontal,
-  Sparkles,
   Sun,
-  User,
-  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/Button";
@@ -23,27 +19,13 @@ import { Dialog, DialogContent } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/Input";
 import type { NativeHostStatus, Settings } from "@/lib/types";
 import { getNativeHostStatus, getSettings, installNativeHost, updateSettings } from "@/lib/api";
-import {
-  cancelSignIn,
-  getSessionStatus,
-  isSignInCancelledError,
-  sessionFromStatus,
-  signOut,
-  startSignIn,
-  type Session,
-} from "@/lib/remote-client";
-import { getSupabaseConfig, setSupabaseConfig, supabaseConfigProblem } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
-import { SubstackCookieSettings } from "../substack/SubstackCookieSettings";
-import { LocalCopySettings } from "../local-copy/LocalCopySettings";
-import { BackupSetting } from "./BackupSetting";
-import { SearchSettings } from "../search/SearchSettings";
 import { ClaudeSettings } from "../claude/ClaudeSettings";
+import { SubstackCookieSettings } from "../substack/SubstackCookieSettings";
+import { SearchSettings } from "../search/SearchSettings";
 import { TldrSettings } from "../tldr/TldrSettings";
-import { UpdateSettings } from "../updates/UpdateSettings";
 import { ReaderSettingsPanel } from "../reader/ReaderSettings";
 import { OPEN_SETTINGS_EVENT } from "../tldr/tldr-settings-link";
-import { LiveSyncRow } from "../sync/LiveSyncRow";
 
 export interface SettingsDialogProps {
   open: boolean;
@@ -53,7 +35,7 @@ export interface SettingsDialogProps {
 }
 
 type SettingsSection =
-  "general" | "appearance" | "reading" | "account" | "search" | "tldr" | "claude" | "substack";
+  "general" | "appearance" | "reading" | "search" | "tldr" | "claude" | "substack";
 
 interface SectionConfig {
   id: SettingsSection;
@@ -65,10 +47,9 @@ const SECTIONS: SectionConfig[] = [
   { id: "general", label: "General", icon: SlidersHorizontal },
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "reading", label: "Reading", icon: BookOpenText },
-  { id: "account", label: "Account", icon: User },
   { id: "search", label: "Search", icon: Search },
   { id: "tldr", label: "TL;DR", icon: ScrollText },
-  { id: "claude", label: "Claude", icon: Sparkles },
+  { id: "claude", label: "Claude", icon: Bot },
   { id: "substack", label: "Substack", icon: Newspaper },
 ];
 
@@ -95,45 +76,8 @@ export function SettingsDialog({
   const [isInstalling, setIsInstalling] = React.useState(false);
   const [isSaving, setIsSaving] = React.useState(false);
 
-  // Account state
-  const [session, setSession] = React.useState<Session | null>(null);
-  const [isOffline, setIsOffline] = React.useState(false);
-  const [supabaseUrl, setSupabaseUrl] = React.useState(() => getSupabaseConfig().supabaseUrl);
-  const [publishableKey, setPublishableKey] = React.useState(
-    () => getSupabaseConfig().supabasePublishableKey,
-  );
-  const [isSigningIn, setIsSigningIn] = React.useState(false);
-  const [authError, setAuthError] = React.useState<string | null>(null);
-
-  const loadAccountStatus = React.useCallback(async () => {
-    try {
-      const status = await getSessionStatus(true);
-      const current = sessionFromStatus(status);
-      setSession(current);
-      setIsOffline(status.offline);
-    } catch (e) {
-      console.error("Failed to load session status", e);
-    }
-  }, []);
-
-  React.useEffect(() => {
-    const handleCustomError = (e: Event) => {
-      const custom = e as CustomEvent<{ message?: string }>;
-      if (custom.detail?.message) {
-        setAuthError(custom.detail.message);
-      }
-    };
-    window.addEventListener("sourcefold:auth-error", handleCustomError);
-
-    return () => {
-      window.removeEventListener("sourcefold:auth-error", handleCustomError);
-    };
-  }, []);
-
   React.useEffect(() => {
     if (!open) return;
-
-    void loadAccountStatus();
 
     async function load() {
       try {
@@ -153,7 +97,7 @@ export function SettingsDialog({
     }
 
     void load();
-  }, [open, loadAccountStatus]);
+  }, [open]);
 
   const handleSaveSettings = async () => {
     setIsSaving(true);
@@ -176,57 +120,11 @@ export function SettingsDialog({
     try {
       const res = await installNativeHost();
       setHostStatus(res);
-      toast.success("Native messaging host installed");
+      toast.success("Browser extension connected");
     } catch (err: any) {
-      toast.error(err.message || "Failed to install native host");
+      toast.error(err.message || "Couldn't connect the browser extension");
     } finally {
       setIsInstalling(false);
-    }
-  };
-
-  const handleStartSignIn = async () => {
-    const typed = { supabaseUrl, supabasePublishableKey: publishableKey };
-    const problem = supabaseConfigProblem(typed);
-    if (problem) {
-      setAuthError(problem);
-      return;
-    }
-    const current = getSupabaseConfig();
-    if (
-      typed.supabaseUrl.trim().replace(/\/+$/, "") !== current.supabaseUrl ||
-      typed.supabasePublishableKey.trim() !== current.supabasePublishableKey
-    ) {
-      setSupabaseConfig(typed);
-    }
-    setAuthError(null);
-    setIsSigningIn(true);
-    try {
-      const newSession = await startSignIn();
-      setSession(newSession);
-      setIsOffline(false);
-      toast.success(`Signed in as ${newSession.email || "your account"}`);
-    } catch (err: any) {
-      if (!isSignInCancelledError(err)) {
-        const message = err?.message || String(err);
-        setAuthError(message);
-        toast.error(message);
-      }
-    } finally {
-      setIsSigningIn(false);
-    }
-  };
-
-  const handleCancelSignIn = async () => {
-    await cancelSignIn();
-  };
-
-  const handleSignOut = async () => {
-    try {
-      await signOut();
-      setSession(null);
-      toast.success("Signed out successfully");
-    } catch (err: any) {
-      toast.error(err?.message || "Failed to sign out");
     }
   };
 
@@ -265,27 +163,11 @@ export function SettingsDialog({
         {/* Right Content Pane (scrollable) */}
         <div className="flex-1 flex flex-col h-full min-w-0 bg-card overflow-hidden">
           <div className="flex-1 overflow-y-auto p-6 pr-10">
-            {authError && (
-              <div className="mb-4 rounded-[8px] border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive flex items-start gap-2.5">
-                <CircleAlert className="size-4 shrink-0 mt-0.5" />
-                <div className="flex-1 leading-relaxed">{authError}</div>
-                <button
-                  type="button"
-                  onClick={() => setAuthError(null)}
-                  className="text-destructive/70 hover:text-destructive cursor-pointer"
-                  aria-label="Dismiss error"
-                >
-                  <X className="size-3.5" />
-                </button>
-              </div>
-            )}
-
             {/* Section Header */}
             <h2 className="font-serif text-[22px] font-medium leading-[28px] tracking-[-0.012em] text-foreground mb-6">
               {activeSection === "general" && "General"}
               {activeSection === "appearance" && "Appearance"}
               {activeSection === "reading" && "Reading"}
-              {activeSection === "account" && "Account"}
               {activeSection === "search" && "Search"}
               {activeSection === "tldr" && "TL;DR"}
               {activeSection === "claude" && "Claude"}
@@ -295,8 +177,6 @@ export function SettingsDialog({
             {/* Section Content */}
             {activeSection === "general" && (
               <div className="flex flex-col gap-5">
-                <UpdateSettings />
-
                 {/* Storage Directory Row */}
                 <div className="flex flex-col gap-2">
                   <div className="flex flex-col gap-0.5">
@@ -315,19 +195,16 @@ export function SettingsDialog({
                   />
                 </div>
 
-                <LocalCopySettings open={open} signedIn={Boolean(session) && !isOffline} />
-
-                <BackupSetting open={open} signedIn={Boolean(session) && !isOffline} />
-
-                {/* Chrome Extension Native Messaging */}
+                {/* Browser extension native messaging */}
                 <div className="flex flex-col gap-2">
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex flex-col gap-0.5 min-w-0 flex-1">
                       <span className="text-[13.5px] font-medium text-foreground">
-                        Chrome extension native messaging
+                        Browser extension
                       </span>
                       <p className="text-[12.5px] leading-[18px] text-muted-foreground">
-                        Connect the Sourcefold browser extension directly to this app.
+                        Lets the Sourcefold extension in Zen, Firefox, Chrome or Chromium save to
+                        this app, even while it is closed.
                       </p>
                     </div>
                     <div className="shrink-0 pt-0.5">
@@ -354,8 +231,8 @@ export function SettingsDialog({
                       {isInstalling
                         ? "Installing..."
                         : hostStatus?.installed
-                          ? "Re-register native host"
-                          : "Install native host"}
+                          ? "Connect again"
+                          : "Connect the extension"}
                     </Button>
                   </div>
                 </div>
@@ -517,138 +394,11 @@ export function SettingsDialog({
               </div>
             )}
 
-            {activeSection === "account" && (
-              <div className="flex flex-col gap-5">
-                {session ? (
-                  <div className="flex flex-col gap-5">
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="flex flex-col gap-1 min-w-0 flex-1">
-                        <span className="text-[13.5px] font-medium text-foreground">
-                          Connected account
-                        </span>
-                        <div className="text-[13.5px] font-medium text-foreground">
-                          {session.email}
-                        </div>
-                        <p className="text-[12.5px] leading-[18px] text-muted-foreground pt-1">
-                          Your sources are in your account and Google Drive. The Chrome extension
-                          and Claude use this sign-in.
-                        </p>
-                      </div>
-                      <div className="shrink-0 pt-0.5">
-                        <span className="inline-flex items-center gap-1 text-[11.5px] font-medium text-success bg-muted px-2 py-0.5 rounded-full">
-                          <Check className="size-3" />
-                          Signed in
-                        </span>
-                      </div>
-                    </div>
-
-                    <LiveSyncRow />
-
-                    <div className="pt-1">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={handleSignOut}
-                        className="text-destructive hover:bg-destructive/10"
-                      >
-                        <LogOut className="size-3.5 mr-1.5" />
-                        Sign out
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex flex-col gap-5">
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="flex flex-col gap-0.5 min-w-0 flex-1">
-                        <span className="text-[13.5px] font-medium text-foreground">
-                          Working offline
-                        </span>
-                        <p className="text-[12.5px] leading-[18px] text-muted-foreground">
-                          Sourcefold is keeping everything on this computer. Sign in with Google to
-                          keep your sources in your account and Google Drive, and to save from the
-                          Chrome extension.
-                        </p>
-                      </div>
-                      {isOffline && (
-                        <div className="shrink-0 pt-0.5">
-                          <span className="text-[11.5px] text-muted-foreground bg-muted px-2 py-0.5 rounded-full font-medium">
-                            Offline mode
-                          </span>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="flex flex-col gap-3">
-                      <div className="flex flex-col gap-1.5">
-                        <label className="text-[13.5px] font-medium text-foreground">
-                          Supabase address
-                        </label>
-                        <Input
-                          value={supabaseUrl}
-                          onChange={(e) => setSupabaseUrl(e.target.value)}
-                          placeholder="https://your-project.supabase.co"
-                          disabled={isSigningIn}
-                          spellCheck={false}
-                          className="font-mono text-xs"
-                        />
-                      </div>
-                      <div className="flex flex-col gap-1.5">
-                        <label className="text-[13.5px] font-medium text-foreground">
-                          Publishable key
-                        </label>
-                        <Input
-                          value={publishableKey}
-                          onChange={(e) => setPublishableKey(e.target.value)}
-                          placeholder="sb_publishable_…"
-                          disabled={isSigningIn}
-                          spellCheck={false}
-                          className="font-mono text-xs"
-                        />
-                        <p className="text-[12px] text-muted-foreground">
-                          Only change these if you run your own copy of Sourcefold.
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="pt-1 flex items-center gap-2">
-                      {isSigningIn ? (
-                        <>
-                          <Button type="button" disabled size="sm" className="gap-1.5">
-                            <Loader2 className="size-3.5 animate-spin" />
-                            Waiting for you to finish in the browser…
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={handleCancelSignIn}
-                          >
-                            Cancel
-                          </Button>
-                        </>
-                      ) : (
-                        <Button type="button" size="sm" onClick={handleStartSignIn}>
-                          Sign in with Google
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
             {activeSection === "search" && <SearchSettings open={open} />}
 
             {activeSection === "tldr" && <TldrSettings open={open} />}
 
-            {activeSection === "claude" && (
-              <ClaudeSettings
-                signedIn={Boolean(session) && !isOffline}
-                offline={isOffline}
-                email={session?.email ?? null}
-              />
-            )}
+            {activeSection === "claude" && <ClaudeSettings />}
 
             {activeSection === "substack" && <SubstackCookieSettings open={open} />}
           </div>

@@ -102,30 +102,60 @@ export function parseFindQuery(query: string): QueryTerm[] {
   return terms;
 }
 
-function wordMatches(token: string, term: string, prefix: boolean): boolean {
-  if (token === term) return true;
-  if (prefix && token.startsWith(term)) return true;
+/** Whether a word of the text matches a query word; each different word is worked out once. */
+function wordMatcher(term: string, prefix: boolean): (token: string) => boolean {
   const termForms = stemForms(term);
-  return stemForms(token).some((form) =>
-    termForms.some((t) => form === t || (prefix && form.startsWith(t))),
-  );
+  const known = new Map<string, boolean>();
+  return (token) => {
+    let matches = known.get(token);
+    if (matches === undefined) {
+      matches =
+        token === term ||
+        (prefix && token.startsWith(term)) ||
+        stemForms(token).some((form) =>
+          termForms.some((t) => form === t || (prefix && form.startsWith(t))),
+        );
+      known.set(token, matches);
+    }
+    return matches;
+  };
+}
+
+// The words of the texts searched last (the article and its note): while you type in the find bar
+// the text stays the same, only the query changes.
+const recentTokens: Array<{ text: string; tokens: WordToken[] }> = [];
+
+function tokensOf(text: string): WordToken[] {
+  const known = recentTokens.find((entry) => entry.text === text);
+  if (known) return known.tokens;
+  const tokens = tokenize(text);
+  recentTokens.unshift({ text, tokens });
+  recentTokens.length = Math.min(recentTokens.length, 2);
+  return tokens;
 }
 
 /** Every place the query's words and phrases occur in `text`, in order, without overlaps. */
 export function findAllMatches(text: string, query: string): TextRange[] {
   const terms = parseFindQuery(query);
   if (terms.length === 0) return [];
-  const tokens = tokenize(text);
+  const tokens = tokensOf(text);
+  const matchers = terms.map((term) =>
+    term.kind === "word"
+      ? [wordMatcher(term.word, term.prefix)]
+      : term.words.map((word) => wordMatcher(word, false)),
+  );
   const found: TextRange[] = [];
   for (let i = 0; i < tokens.length; i++) {
-    for (const term of terms) {
+    for (let t = 0; t < terms.length; t++) {
+      const term = terms[t];
+      const matches = matchers[t];
       if (term.kind === "word") {
-        if (wordMatches(tokens[i].word, term.word, term.prefix)) {
+        if (matches[0](tokens[i].word)) {
           found.push({ start: tokens[i].start, end: tokens[i].end });
         }
       } else if (i + term.words.length <= tokens.length) {
         const last = term.words.length - 1;
-        const same = term.words.every((w, k) => wordMatches(tokens[i + k].word, w, false));
+        const same = matches.every((match, k) => match(tokens[i + k].word));
         if (same) found.push({ start: tokens[i].start, end: tokens[i + last].end });
       }
     }
@@ -158,7 +188,7 @@ export function findPassage(
   query: string,
 ): PassageLocation | null {
   const wanted = tokenize(passageStart).map((t) => t.word);
-  const tokens = tokenize(text);
+  const tokens = tokensOf(text);
   const lengths = new Set<number>();
   for (const n of PASSAGE_START_LENGTHS) lengths.add(Math.min(n, wanted.length));
   for (const n of Array.from(lengths).sort((a, b) => b - a)) {

@@ -1,8 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
-use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::db::Database;
@@ -24,28 +23,6 @@ fn emit_progress(app: &AppHandle) -> impl Fn(&str, usize, usize) + Sync + '_ {
     move |phase, done, total| {
         let _ = app.emit("project-file-progress", ProgressEvent { phase, done, total });
     }
-}
-
-/// Header that carries the (percent-encoded) path of `project_file_write`, because the request
-/// body is the raw bytes of the zip.
-const PATH_HEADER: &str = "x-project-file-path";
-
-fn percent_decode(value: &str) -> String {
-    let bytes = value.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() && value.is_char_boundary(i + 1) && value.is_char_boundary(i + 3) {
-            if let Ok(b) = u8::from_str_radix(&value[i + 1..i + 3], 16) {
-                out.push(b);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// A path the user picked in a save or open dialog: absolute, and a project file.
@@ -112,45 +89,4 @@ pub async fn project_file_import(
 pub async fn project_file_cancel() -> Result<(), String> {
     CANCEL.store(true, Ordering::Relaxed);
     Ok(())
-}
-
-/// Saves the zip the webview built (signed in). The bytes are the raw request body; the path is
-/// in the `x-project-file-path` header, percent-encoded.
-#[tauri::command]
-pub async fn project_file_write(request: Request<'_>) -> Result<(), String> {
-    let InvokeBody::Raw(bytes) = request.body() else {
-        return Err("Couldn't write the project file: no data.".to_string());
-    };
-    let encoded = request
-        .headers()
-        .get(PATH_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .ok_or_else(|| "Couldn't write the project file: no path.".to_string())?;
-    let dest = checked_path(&percent_decode(encoded))?;
-    let mut part = dest.clone().into_os_string();
-    part.push(".part");
-    let part = Path::new(&part);
-    if let Err(err) = tokio::fs::write(part, bytes).await {
-        let _ = tokio::fs::remove_file(part).await;
-        return Err(format!("Couldn't write the project file: {}", err));
-    }
-    tokio::fs::rename(part, &dest).await.map_err(|err| {
-        format!("Couldn't write the project file: {}", err)
-    })
-}
-
-/// The bytes of a project file the user picked (signed in), for `readProjectFile` in the webview.
-#[tauri::command]
-pub async fn project_file_read(path: String) -> Result<Response, String> {
-    let file = checked_path(&path)?;
-    let meta = tokio::fs::metadata(&file)
-        .await
-        .map_err(|_| "Sourcefold couldn't read that file.".to_string())?;
-    if meta.len() > 2 * 1024 * 1024 * 1024 {
-        return Err("This project file is too big to open (over 2 GB).".to_string());
-    }
-    let bytes = tokio::fs::read(&file)
-        .await
-        .map_err(|_| "Sourcefold couldn't read that file.".to_string())?;
-    Ok(Response::new(bytes))
 }

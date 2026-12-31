@@ -4,7 +4,28 @@ Each release's downloads are on the [releases page](https://github.com/lagoonits
 
 ## Unreleased
 
+### Faster
+
+- Big projects open right away. Lists used to load the full text of every source in the project; now they load titles and details, and a source's text loads when you open it. A project with 1,000 long sources opened in about 4 seconds with the window frozen; it now takes under a tenth of a second.
+- After you save or change something, the app updates only the rows that changed instead of loading and drawing the whole project again.
+- Finding a word in a long article keeps up with your typing, and highlighting a passage and opening long articles are quicker.
+- Title search reads titles only. Renaming groups and projects, marking sources and saving notes are 5 to 10 times faster.
+- The first start after this update reorders your library file once (a fraction of a second for 1,000 sources). Nothing in it changes.
+
+- Claude's tools answer in about 5 ms instead of 45, and no longer stall for 4 to 8 seconds when Claude uses several at once.
+
 ### Fixed
+
+- The extension saves Hacker News threads in Zen and Firefox again. It used to say "Couldn't reach Hacker News".
+- X posts save from X's new page design, which signed-out readers get. It used to say "Couldn't find the post on this page".
+- When Reddit refuses the extension's request, it saves the post and the comments the page shows.
+- PDFs save in Zen and Firefox. The browser asks once per site whether Sourcefold may read it, then the save finishes by itself.
+- When another group of the project already has a page, the extension says which one. It used to mark the group you picked.
+- Long X threads read as one column. Each post used to sit one step further right, until the text was one letter wide. Threads you already saved stop moving right after five steps.
+- Search in **This project** finds source titles again.
+- Grokipedia articles added from the desktop app keep the web address of every reference, and no longer start with the page's own menus and voice names. Tables and lists inside lists keep their shape. Articles you already saved stay as they are; add them again to get the clean text.
+- The app no longer shows "Start your first project" for a moment while your projects load.
+- The source list no longer has a sideways scrollbar.
 
 - The desktop app no longer re-downloads your whole library every 2 minutes. It reloads only when something changed, and only the part that changed: a new highlight reloads highlights, not every source. Changes from other computers, the website, the extension and Claude still arrive within seconds. The old timer used up the free database plan's monthly download allowance.
 - The Chrome extension no longer downloads your list of waiting links every 30 seconds. It checks a small marker and reads the list only when something changed.

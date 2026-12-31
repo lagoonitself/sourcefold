@@ -38,6 +38,7 @@ describe("openTargetFor", () => {
   it("sends an unknown kind to the browser unless its text is at hand", () => {
     expect(openTargetFor({ kind: "other", source_url: url })).toBe("browser");
     expect(openTargetFor({ kind: "other", source_url: url, markdown: "# Text" })).toBe("reader");
+    expect(openTargetFor({ kind: "other", source_url: url, has_text: true })).toBe("reader");
     expect(openTargetFor({ kind: "other" })).toBe("none");
   });
 

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import type { Folder, Item } from "@/lib/types";
-import { claudeStatusLine } from "../claude-status";
 import { parseShowPayload, planShow, rootProjectId } from "../agent-show";
 
 function folder(id: string, parent_id: string | null): Folder {
@@ -115,20 +114,5 @@ describe("planShow", () => {
     expect(planShow({ source_id: "s1" }, folders, item("s1", "gone")).ok).toBe(false);
     // Sources never live directly in a project.
     expect(planShow({ source_id: "s1" }, folders, item("s1", "cars")).ok).toBe(false);
-  });
-});
-
-describe("claudeStatusLine", () => {
-  it("says whose sign-in Claude uses", () => {
-    expect(claudeStatusLine({ signedIn: true, offline: false, email: "me@example.com" })).toEqual({
-      ok: true,
-      text: "Claude uses this app's sign-in (me@example.com).",
-    });
-  });
-
-  it("says offline mode isn't supported yet", () => {
-    const line = claudeStatusLine({ signedIn: false, offline: true, email: null });
-    expect(line.ok).toBe(false);
-    expect(line.text).toContain("Claude works with a signed-in library for now.");
   });
 });

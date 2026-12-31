@@ -2,13 +2,12 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { vi } from "vitest";
-import type { Credentials } from "../config";
 import { createDesktopBridge, type DesktopBridge } from "../desktop-bridge";
 import type { ToolContext } from "../tools/define";
 import { createWebApi } from "../web-api";
 import { createShortIdStore } from "../tools/short-ids";
 
-// Test harness for tool modules: a fake web app (route table), a fake or missing desktop app, and
+// Test harness for tool modules: a fake library (route table), a fake or missing desktop app, and
 // a real MCP client connected in memory, so tests call tools exactly as Claude does.
 
 export type Route = (req: {
@@ -21,20 +20,15 @@ export type Route = (req: {
   | Promise<{ status?: number; json?: unknown; text?: string }>;
 
 export interface FakeWeb {
-  /** Calls made, in order, as `GET /items?folder=…` (the `/api` prefix dropped). */
+  /** Calls made, in order, as `GET /items?folder=…` (the `/api/agent/library` prefix dropped). */
   calls: string[];
   bodies: unknown[];
   fetch: typeof fetch;
 }
 
-export const TEST_CREDENTIALS: Credentials = {
-  webUrl: "https://sourcefold.test",
-  token: "test-token",
-  source: "desktop",
-  email: "owner@example.com",
-};
+const TEST_AGENT = { port: 23456, key: "test-key" };
 
-/** Routes are keyed `METHOD /path` (without `/api`); a `*` segment matches any id. */
+/** Routes are keyed `METHOD /path` (without `/api/agent/library`); a `*` segment matches any id. */
 export function fakeWeb(routes: Record<string, Route>): FakeWeb {
   const calls: string[] = [];
   const bodies: unknown[] = [];
@@ -52,7 +46,7 @@ export function fakeWeb(routes: Record<string, Route>): FakeWeb {
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input instanceof Request ? input.url : input));
     const method = (init?.method ?? "GET").toUpperCase();
-    const path = url.pathname.replace(/^\/api/, "");
+    const path = url.pathname.replace(/^\/api\/agent\/library/, "");
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     calls.push(`${method} ${path}${url.search}`);
     bodies.push(body);
@@ -83,9 +77,6 @@ export function fakeDesktop(parts: Partial<DesktopBridge> = {}): DesktopBridge {
   return {
     status: vi.fn(async () => ({
       version: "0.5.0",
-      mode: "signed_in" as const,
-      web_url: TEST_CREDENTIALS.webUrl,
-      email: TEST_CREDENTIALS.email,
     })),
     search: vi.fn(async () => ({ passages: [], notes: [], meaning: "off" as const, took_ms: 1 })),
     show: vi.fn(async () => {}),
@@ -108,20 +99,11 @@ export async function connect(
   options: {
     web: FakeWeb;
     desktop?: DesktopBridge;
-    credentials?: Credentials | null;
-    mode?: "local" | "remote";
-    addedBy?: string;
   },
 ): Promise<Harness> {
   const ctx: ToolContext = {
-    api: createWebApi({
-      credentials: () =>
-        options.credentials === undefined ? TEST_CREDENTIALS : options.credentials,
-      fetch: options.web.fetch,
-    }),
+    api: createWebApi({ agentFile: () => TEST_AGENT, fetch: options.web.fetch }),
     desktop: options.desktop ?? closedDesktop(),
-    mode: options.mode,
-    addedBy: options.addedBy,
     shortIds: createShortIdStore(),
   };
   const server = new McpServer({ name: "sourcefold-test", version: "0.0.0" });

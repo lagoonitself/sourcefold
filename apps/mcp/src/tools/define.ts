@@ -3,15 +3,12 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { z } from "zod";
 import type { DesktopBridge } from "../desktop-bridge";
 import type { WebApi } from "../web-api";
-import { scheduleDriveSave } from "./drive-autosave";
 import { messageOf } from "./format";
 import { createShortIdStore, type ShortIdStore } from "./short-ids";
 
 export interface ToolContext {
   api: WebApi;
   desktop: DesktopBridge;
-  mode?: "local" | "remote";
-  addedBy?: string;
   shortIds?: ShortIdStore;
 }
 
@@ -31,8 +28,6 @@ export interface ToolSpec<S extends Shape> {
   idempotent?: boolean;
   /** Reaches sites other than Sourcefold (fetching links). */
   openWorld?: boolean;
-  /** Set false for queue changes that do not change the saved library. */
-  syncDrive?: boolean;
   /** Answers with text for the model. Throw to answer with an error. */
   run(args: z.infer<z.ZodObject<S>>, ctx: ToolContext): Promise<string>;
 }
@@ -73,12 +68,8 @@ export function defineTool<S extends Shape>(
   const shortIds = ctx.shortIds ?? createShortIdStore();
   const handler = async (args: z.infer<z.ZodObject<S>>): Promise<CallToolResult> => {
     try {
-      const resolved = ctx.mode === "remote" ? args : resolveToolArgs(args, shortIds);
-      const text = await spec.run(resolved, ctx);
-      if (ctx.mode !== "remote") shortIds.rememberIds(text);
-      if (!spec.readOnly && spec.syncDrive !== false && ctx.mode !== "remote") {
-        scheduleDriveSave(ctx.api);
-      }
+      const text = await spec.run(resolveToolArgs(args, shortIds), ctx);
+      shortIds.rememberIds(text);
       return { content: [{ type: "text", text }] };
     } catch (err) {
       let text = messageOf(err);

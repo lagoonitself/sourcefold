@@ -103,7 +103,7 @@
   text-decoration-color: var(--foreground);
 }
 
-/* Blockquotes: 2px --border-strong left rule. X threads nest them: one level per reply. */
+/* Blockquotes: 2px --border-strong left rule. Threads nest them: one level per reply. */
 .reader-prose blockquote {
   border-left: 2px solid var(--border-strong);
   padding: 0.1em 0 0.1em 1em;
@@ -112,6 +112,12 @@
 
 .reader-prose blockquote blockquote {
   margin: 1rem 0 0.5rem;
+}
+
+/* From the sixth level on, replies stop moving right: the text would get too narrow to read. */
+.reader-prose blockquote blockquote blockquote blockquote blockquote blockquote {
+  border-left: 0;
+  padding-left: 0;
 }
 
 .reader-prose blockquote > :last-child {
@@ -389,6 +395,17 @@
   color: var(--marker-strong-foreground);
   outline: 2px solid var(--marker-strong);
   outline-offset: 0;
+}
+
+/* The same two looks where the browser paints matches without marks (find-dom.ts). */
+::highlight(reader-find) {
+  background-color: var(--marker);
+  color: var(--foreground);
+}
+
+::highlight(reader-find-current) {
+  background-color: var(--marker-strong);
+  color: var(--marker-strong-foreground);
 }
 
 /* The paragraph a search landed on fades from a faint tint. */

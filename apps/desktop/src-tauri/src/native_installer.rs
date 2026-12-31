@@ -86,6 +86,53 @@ pub fn linux_manifest_paths_in(home: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The ID of the Firefox build of the extension (Zen, Firefox), set in
+/// `apps/extension/wxt.config.ts`. Unlike the `moz-extension://` address, which is random per
+/// profile, the browser checks this ID against the manifest's `allowed_extensions`.
+pub const GECKO_EXTENSION_ID: &str = "sourcefold@local";
+
+/// Manifest locations for Firefox and browsers built on it, such as Zen, under `home`. On Linux
+/// newer versions look in the XDG config folder and older ones in `~/.mozilla`.
+pub fn gecko_manifest_paths_in(home: &Path, macos: bool) -> Vec<PathBuf> {
+    if macos {
+        let dir = home.join("Library").join("Application Support").join("Mozilla");
+        return vec![dir.join("NativeMessagingHosts").join(manifest_file_name())];
+    }
+    [home.join(".mozilla"), home.join(".config").join("mozilla")]
+        .into_iter()
+        .map(|dir| dir.join("native-messaging-hosts").join(manifest_file_name()))
+        .collect()
+}
+
+/// The Firefox form of the manifest: `allowed_extensions` instead of `allowed_origins`.
+pub fn generate_gecko_manifest_json(host_launch_path: &Path) -> serde_json::Value {
+    json!({
+        "name": HOST_NAME,
+        "description": "Sourcefold Desktop Native Messaging Host",
+        "path": host_launch_path.to_string_lossy().to_string(),
+        "type": "stdio",
+        "allowed_extensions": [GECKO_EXTENSION_ID]
+    })
+}
+
+/// Registers the host with Zen and Firefox (macOS and Linux).
+fn install_gecko_manifests(host_launch_path: &Path) -> Result<(), String> {
+    let Some(home) = dirs::home_dir().filter(|_| !cfg!(windows)) else {
+        return Ok(());
+    };
+    let bytes = serde_json::to_vec_pretty(&generate_gecko_manifest_json(host_launch_path))
+        .map_err(|e| format!("Failed to serialize manifest: {}", e))?;
+    for path in gecko_manifest_paths_in(&home, cfg!(target_os = "macos")) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create manifest directory {:?}: {}", parent, e))?;
+        }
+        fs::write(&path, &bytes)
+            .map_err(|e| format!("Failed to write manifest file {:?}: {}", path, e))?;
+    }
+    Ok(())
+}
+
 /// Returns macOS native messaging manifest paths for Chrome, Chromium, and Microsoft Edge.
 pub fn macos_manifest_paths() -> Vec<PathBuf> {
     dirs::home_dir()
@@ -243,7 +290,7 @@ pub fn install_native_host(requested_extension_ids: &[String]) -> Result<String,
         })?;
         bat_path
     } else if cfg!(target_os = "macos") {
-        let app_data = crate::session::app_data_dir();
+        let app_data = crate::paths::app_data_dir();
         fs::create_dir_all(&app_data).map_err(|e| {
             format!("Failed to create app data directory {:?}: {}", app_data, e)
         })?;
@@ -278,14 +325,19 @@ pub fn install_native_host(requested_extension_ids: &[String]) -> Result<String,
         format!("Failed to write manifest file {:?}: {}", manifest_path, e)
     })?;
 
+    install_gecko_manifests(&host_launch_path)?;
+
     // Other browsers (macOS / Linux) get their own copy; best effort, the first one is mandatory.
     for path in browser_manifest_paths() {
         if path == manifest_path {
             continue;
         }
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
+        // Only for browsers that are used here: their own folder exists already.
+        let Some(parent) = path.parent() else { continue };
+        if !parent.parent().is_some_and(Path::exists) {
+            continue;
         }
+        let _ = fs::create_dir_all(parent);
         let _ = fs::write(&path, &manifest_bytes);
     }
 
@@ -354,7 +406,7 @@ fn installed_files() -> Vec<PathBuf> {
             files.push(windows_wrapper_path(dir));
         }
     } else if cfg!(target_os = "macos") {
-        files.push(macos_wrapper_path(&crate::session::app_data_dir()));
+        files.push(macos_wrapper_path(&crate::paths::app_data_dir()));
     }
     files
 }
@@ -375,6 +427,21 @@ pub fn uninstall_native_host() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zen_and_firefox_get_a_manifest_naming_only_our_extension() {
+        let paths = gecko_manifest_paths_in(Path::new("/home/u"), false);
+        assert_eq!(
+            paths,
+            vec![
+                PathBuf::from("/home/u/.mozilla/native-messaging-hosts/com.sourcefold.native.json"),
+                PathBuf::from("/home/u/.config/mozilla/native-messaging-hosts/com.sourcefold.native.json"),
+            ]
+        );
+        let manifest = generate_gecko_manifest_json(Path::new("/opt/sourcefold"));
+        assert_eq!(manifest["allowed_extensions"], json!([GECKO_EXTENSION_ID]));
+        assert!(manifest.get("allowed_origins").is_none());
+    }
 
     #[test]
     fn test_manifest_path() {

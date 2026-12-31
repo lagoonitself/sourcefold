@@ -1,11 +1,7 @@
 pub mod ai;
-pub mod auth;
-pub mod claude;
 pub mod folders;
 pub mod highlights;
 pub mod items;
-pub mod local_api;
-pub mod local_copy;
 pub mod project_file;
 pub mod research;
 pub mod search;
@@ -16,13 +12,9 @@ pub mod tldrs;
 pub mod web_fetch;
 
 pub use ai::*;
-pub use auth::*;
-pub use claude::*;
 pub use folders::*;
 pub use highlights::*;
 pub use items::*;
-pub use local_api::*;
-pub use local_copy::*;
 pub use project_file::*;
 pub use research::*;
 pub use search::*;

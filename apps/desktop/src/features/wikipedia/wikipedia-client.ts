@@ -9,7 +9,7 @@ import type { Item } from "@/lib/types";
 
 // Wikipedia articles are fetched here, in the webview: Wikimedia's API sends CORS headers, so no
 // help from Rust is needed. The page is converted to Markdown with the shared converter and saved
-// through the normal capture path: to the web account when signed in, to disk offline.
+// through the normal capture path: to disk.
 
 export type SaveWikipediaOutcome =
   | { kind: "saved"; title: string; item: Item }

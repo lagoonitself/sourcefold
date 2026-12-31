@@ -4,7 +4,6 @@ import { xStatusId } from "@sourcefold/core";
 import {
   Check,
   CircleAlert,
-  Cloud,
   CornerDownLeft,
   HardDrive,
   LoaderCircle,
@@ -30,9 +29,11 @@ import {
   type FolderTreeItem,
   type ProjectSection,
 } from "../../lib/folder-tree";
+import { clearPendingPdf, getPendingPdf, setPendingPdf } from "../../lib/pending-pdf";
 import { getLastPlaces, rememberPlace, type LastPlaces } from "../../lib/last-folder";
-import { capturePage, type CaptureResult } from "../../lib/capture-page";
-import { resolveTarget, signIn } from "../../lib/account-channel";
+import { capturePage, type CaptureResult, type TabToCapture } from "../../lib/capture-page";
+import { resolveTarget } from "../../lib/target";
+import { CANNOT_SAVE_MESSAGE } from "../../lib/capture-route";
 import { hostLabel, pageKindLabel, pageKindOf, type PageKind } from "../../lib/page-kind";
 import {
   readPopupCache,
@@ -45,15 +46,10 @@ import { ProjectMenu } from "./ProjectMenu";
 import { GroupList, type VisibleGroup } from "./GroupList";
 import { ThreadPicker } from "./ThreadPicker";
 import { enrichXPostsMedia } from "../../lib/x/media";
-import { CANNOT_SAVE_MESSAGE } from "../../lib/link-queue/copy";
-import { LinkQueueBanner } from "./LinkQueueBanner";
 import { ShelfNote, ShelfSaveRow } from "./ShelfPanel";
 
 const GROUP_FILTER_FROM = 7;
 const NO_PLACES: LastPlaces = { groupId: null, projectId: null, groupByProject: {} };
-
-/** Why the popup can't save yet. `signIn`: offer Google sign-in (it fixes the problem). */
-type Blocker = { message: string; signIn: boolean };
 
 interface PageInfo {
   tabId: number | null;
@@ -98,14 +94,10 @@ function visibleGroupsOf(
 }
 
 function TargetBadge({ target }: { target: TargetSnapshot }) {
-  const { Icon, text } =
-    target.type === "desktop-offline"
-      ? { Icon: HardDrive, text: "This computer" }
-      : { Icon: Cloud, text: "Your account" };
   return (
     <span className="target-badge" title={target.displayLabel}>
-      <Icon size={13} aria-hidden="true" />
-      <span>{text}</span>
+      <HardDrive size={13} aria-hidden="true" />
+      <span>This computer</span>
     </span>
   );
 }
@@ -116,10 +108,8 @@ export default function App() {
   const [unsupported, setUnsupported] = useState(false);
 
   const [target, setTarget] = useState<TargetSnapshot | null>(null);
-  const [blocker, setBlocker] = useState<Blocker | null>(null);
+  const [blocker, setBlocker] = useState<string | null>(null);
   const [booting, setBooting] = useState(true);
-  const [signingIn, setSigningIn] = useState(false);
-  const [signInError, setSignInError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
 
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -140,6 +130,10 @@ export default function App() {
   const userPickedRef = useRef(false);
   const readyRef = useRef<Promise<void>>(Promise.resolve());
   const captureRef = useRef<Promise<CaptureResult> | null>(null);
+  /** The site to ask access to when the user saves, for a PDF tab in Zen or Firefox. */
+  const accessRef = useRef<string | null>(null);
+  /** The group of a PDF save that allowing the site interrupted; see `pending-pdf.ts`. */
+  const interruptedRef = useRef<string | null>(null);
   const busyRef = useRef(false);
   const filterRef = useRef<HTMLInputElement>(null);
   const keyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
@@ -213,6 +207,13 @@ export default function App() {
       setPageNote(res.message);
       return;
     }
+    if (res.kind === "needs-access") {
+      accessRef.current = res.origin;
+      setPageNote(
+        `Your browser will ask if Sourcefold can read ${hostLabel(res.origin)}. Allow it to save PDFs from there.`,
+      );
+      return;
+    }
     const retitle = (title: string | undefined) => {
       if (title) setPage((p) => (p ? { ...p, title } : p));
     };
@@ -236,9 +237,9 @@ export default function App() {
 
   // The capture script is large; injecting and running it while the user looks at the popup
   // makes Save nearly instant. It only reads the page.
-  const getCapture = (tabId: number): Promise<CaptureResult> => {
+  const getCapture = (tab: TabToCapture): Promise<CaptureResult> => {
     if (!captureRef.current) {
-      const run = capturePage(tabId);
+      const run = capturePage(tab);
       captureRef.current = run;
       void run.then((res) => {
         if (captureRef.current === run) previewCapture(res);
@@ -250,11 +251,8 @@ export default function App() {
   const refresh = async (cachedKey: string | null): Promise<void> => {
     try {
       const resolved = await resolveTarget({ forceRefresh: true });
-      if (resolved.type === "signed-out" || resolved.type === "error") {
-        setBlocker({
-          message: resolved.displayLabel,
-          signIn: !(resolved.type === "signed-out" && resolved.reason === "desktop_not_reachable"),
-        });
+      if (resolved.type === "missing") {
+        setBlocker(resolved.displayLabel);
         return;
       }
       setBlocker(null);
@@ -269,11 +267,7 @@ export default function App() {
       setReady(true);
       void writePopupCache({ target: snapshot, folders: fresh }).catch(() => {});
     } catch (err: unknown) {
-      if (err instanceof ApiError && err.status === 401) {
-        setBlocker({ message: err.message, signIn: true });
-      } else {
-        setResult({ tone: "error", text: errorText(err, "Couldn't load your projects.") });
-      }
+      setResult({ tone: "error", text: errorText(err, "Couldn't load your projects.") });
     } finally {
       setBooting(false);
     }
@@ -284,19 +278,27 @@ export default function App() {
     startedRef.current = true;
 
     void (async () => {
-      const [tabs, cache, places] = await Promise.all([
+      const [tabs, cache, places, pending] = await Promise.all([
         browser.tabs.query({ active: true, currentWindow: true }),
         readPopupCache().catch(() => null),
         getLastPlaces().catch(() => NO_PLACES),
+        getPendingPdf().catch(() => null),
       ]);
       placesRef.current = places;
 
       const tab = tabs[0];
       const url = tab?.url ?? "";
       const kind = pageKindOf(url);
-      setPage({ tabId: tab?.id ?? null, url, title: tab?.title || url || "Untitled page", kind });
+      const title = tab?.title || url || "Untitled page";
+      if (pending) {
+        if (pending.url === url) interruptedRef.current = pending.groupId;
+        void clearPendingPdf();
+      }
+      setPage({ tabId: tab?.id ?? null, url, title, kind });
       if (!kind) setUnsupported(true);
-      else if (kind !== "grokipedia" && tab?.id != null) getCapture(tab.id);
+      else if (kind !== "grokipedia" && tab?.id != null) {
+        void getCapture({ tabId: tab.id, url, title, kind });
+      }
 
       if (cache) {
         setTarget(cache.target);
@@ -308,14 +310,15 @@ export default function App() {
     // Runs once per popup open.
   }, []);
 
-  // Is the page already in the picked group? A page is saved once per group.
+  // Which group already has the page? A page is saved once per project.
   useEffect(() => {
     const groupId = place.groupId;
     if (!ready || !page?.url || unsupported || !groupId || savedRef.current.has(groupId)) return;
     let ignore = false;
     checkUrl(page.url, groupId)
       .then((res) => {
-        if (!ignore && res.exists) setSavedGroupIds((prev) => new Set(prev).add(groupId));
+        const holder = res.exists ? groupId : res.elsewhere?.folder_id;
+        if (!ignore && holder) setSavedGroupIds((prev) => new Set(prev).add(holder));
       })
       .catch(() => {
         // Save reports duplicates itself.
@@ -430,6 +433,20 @@ export default function App() {
     setResult(null);
 
     try {
+      // Browsers only show this question right after a click or key press, so it comes first.
+      if (accessRef.current) {
+        void setPendingPdf(page.url, groupOverride ?? placeRef.current.groupId);
+        const allowed = await browser.permissions.request({ origins: [accessRef.current] });
+        await clearPendingPdf();
+        if (!allowed) {
+          setResult({ tone: "error", text: "Sourcefold needs that access to save this PDF." });
+          return;
+        }
+        accessRef.current = null;
+        captureRef.current = null;
+        setPageNote(null);
+      }
+
       // A cached list may belong to a library that has since changed; wait for the fresh one.
       await readyRef.current;
       const groupId =
@@ -461,7 +478,8 @@ export default function App() {
         return;
       }
 
-      const captured = await getCapture(page.tabId);
+      const captured = await getCapture({ ...page, tabId: page.tabId });
+      if (captured.kind === "needs-access") return;
       if (captured.kind === "unsupported") {
         captureRef.current = null;
         setUnsupported(true);
@@ -535,7 +553,10 @@ export default function App() {
     } catch (err: unknown) {
       if (err instanceof ApiError && (err.status === 409 || err.code === "duplicate")) {
         const groupId = groupOverride ?? placeRef.current.groupId;
-        setSavedGroupIds((prev) => new Set(prev).add(groupId));
+        const holder = err.folderId ?? groupId;
+        setSavedGroupIds((prev) => new Set(prev).add(holder));
+        // Another group of the project has it: say which, since the Save button can't.
+        if (holder !== groupId) setResult({ tone: "warning", text: err.message });
         return;
       }
       setResult({ tone: "error", text: errorText(err, "Couldn't save this page.") });
@@ -554,7 +575,7 @@ export default function App() {
     busyRef.current = true;
     const notFound = "Couldn't find the post on this page. Scroll to it and try again.";
     try {
-      const captured = await getCapture(page.tabId);
+      const captured = await getCapture({ ...page, tabId: page.tabId });
       if (captured.kind !== "x") return { message: "This page isn't an X post.", isError: true };
       if (captured.result.status === "error") {
         captureRef.current = null;
@@ -582,25 +603,23 @@ export default function App() {
     }
   };
 
-  // The Google window takes focus, which usually closes the popup; the background finishes the
-  // sign-in either way and the next popup opens signed in.
-  const startSignIn = async () => {
-    setSigningIn(true);
-    setSignInError(null);
-    try {
-      await signIn();
-      setBooting(true);
-      readyRef.current = refresh(target?.key ?? null);
-    } catch (err: unknown) {
-      setSignInError(errorText(err, "The sign-in didn't finish. Try again."));
-    } finally {
-      setSigningIn(false);
-    }
+  const retry = () => {
+    setBlocker(null);
+    setBooting(true);
+    readyRef.current = refresh(target?.key ?? null);
   };
 
   const openSettings = () => {
     void browser.runtime.openOptionsPage();
   };
+
+  useEffect(() => {
+    const groupId = interruptedRef.current;
+    if (!ready || !page || !groupId) return;
+    interruptedRef.current = null;
+    void handleSave(groupId);
+    // Only once both are known; handleSave reads everything else when it runs.
+  }, [ready, page]);
 
   // Keyboard: arrows pick a group, Enter saves, typing finds a group, Escape closes.
   keyHandlerRef.current = (e: KeyboardEvent) => {
@@ -653,29 +672,17 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const renderBlocker = (b: Blocker) => (
+  const renderBlocker = (message: string) => (
     <div className="notice">
-      <p>{b.message}</p>
+      <p>{message}</p>
       <div className="notice-actions">
-        {b.signIn && (
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={() => void startSignIn()}
-            disabled={signingIn}
-          >
-            {signingIn ? "Finish in the Google window…" : "Sign in with Google"}
-          </button>
-        )}
-        <button
-          type="button"
-          className={b.signIn ? "btn-outline" : "btn-primary"}
-          onClick={openSettings}
-        >
+        <button type="button" className="btn-primary" onClick={retry}>
+          Try again
+        </button>
+        <button type="button" className="btn-outline" onClick={openSettings}>
           Open options
         </button>
       </div>
-      {signInError && <p className="result result-error">{signInError}</p>}
     </div>
   );
 
@@ -732,8 +739,6 @@ export default function App() {
           </button>
         </div>
       </header>
-
-      <LinkQueueBanner />
 
       {page && (
         <section

@@ -11,8 +11,6 @@ export interface KeyboardShortcutHandlers {
   onAddLinks?: () => void;
   /** Open New Note dialog ('c') */
   onNewNote?: () => void;
-  /** Save to Google Drive ('Mod+S') */
-  onSaveToGoogleDrive?: () => void;
   /** Show or hide the sidebar ('Mod+B') */
   onToggleSidebar?: () => void;
   /** Open the Link Shelf ('Mod+Shift+L') */
@@ -122,10 +120,9 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): void
         return;
       }
 
-      // 5. Save to Google Drive: Mod+S (available everywhere)
+      // 5. Mod+S: everything is saved as you go; keep the webview's "Save page" from opening
       if (matchesKeyCombo(e, "Mod+S")) {
         e.preventDefault();
-        currentHandlers.onSaveToGoogleDrive?.();
         return;
       }
 

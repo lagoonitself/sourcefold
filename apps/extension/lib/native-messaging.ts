@@ -1,7 +1,23 @@
 import { browser } from "wxt/browser";
 
 export const NATIVE_HOST_NAME = "com.sourcefold.native";
-export const NATIVE_TIMEOUT_MS = 5000;
+/** Long enough for a save that fetches the page or its pictures first. */
+export const NATIVE_TIMEOUT_MS = 60_000;
+
+/** The app answered, and its answer is an error (as opposed to not being reachable). */
+export class NativeAnswerError extends Error {
+  readonly code?: string;
+  readonly folderName?: string;
+  readonly folderId?: string;
+
+  constructor(message: string, code?: string, folderName?: string, folderId?: string) {
+    super(message);
+    this.name = "NativeAnswerError";
+    this.code = code;
+    this.folderName = folderName;
+    this.folderId = folderId;
+  }
+}
 
 export async function sendNativeMessage<T>(
   payload: any,
@@ -56,15 +72,11 @@ export async function sendNativeMessage<T>(
           typeof obj.error === "string"
             ? obj.error
             : obj.error?.message || JSON.stringify(obj.error);
-        const err: any = new Error(msg);
-        if (typeof obj.error === "object") {
-          err.code = obj.error.code;
-          err.folderName = obj.error.folder_name;
-        }
-        throw err;
+        const details = typeof obj.error === "object" ? obj.error : {};
+        throw new NativeAnswerError(msg, details.code, details.folder_name, details.folder_id);
       }
       if ("ok" in obj && obj.ok === false) {
-        throw new Error(obj.error || "Native messaging request failed");
+        throw new NativeAnswerError(obj.error || "The Sourcefold app refused the request.");
       }
       if ("data" in obj && obj.data !== undefined) {
         return obj.data as T;

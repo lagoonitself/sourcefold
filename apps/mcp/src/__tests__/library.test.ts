@@ -50,113 +50,16 @@ function web(overrides: Record<string, Parameters<typeof fakeWeb>[0][string]> = 
 }
 
 describe("get_status", () => {
-  it("reports sign-in, desktop app and Drive", async () => {
-    const h = await connect(registerLibraryTools, {
-      web: web({
-        "GET /drive/status": () => ({
-          json: { data: { unsaved: 3, last_saved_at: "2026-10-17T08:00:00Z", connected: true } },
-        }),
-      }),
-      desktop: fakeDesktop(),
-    });
+  it("says the app is open, with its version", async () => {
+    const h = await connect(registerLibraryTools, { web: web(), desktop: fakeDesktop() });
+    expect((await h.call("get_status")).text).toContain("is open, version 0.5.0");
+  });
+
+  it("says to open the app when it is closed", async () => {
+    const h = await connect(registerLibraryTools, { web: web() });
     const { text, isError } = await h.call("get_status");
     expect(isError).toBe(false);
-    expect(text).toContain("Signed in as owner@example.com at https://sourcefold.test");
-    expect(text).toContain("using the desktop app's sign-in");
-    expect(text).toContain("Desktop app: open, version 0.5.0, signed in");
-    expect(text).toContain("3 changes not saved yet");
-    expect(text).toContain("last saved 2026-10-17");
-  });
-
-  it("still answers when Drive fails and the desktop app is closed", async () => {
-    const h = await connect(registerLibraryTools, {
-      web: web({
-        "GET /drive/status": () => ({ status: 500, json: { error: { message: "Boom" } } }),
-      }),
-      credentials: { webUrl: "https://x.test", token: "t", source: "settings", email: null },
-    });
-    const { text, isError } = await h.call("get_status");
-    expect(isError).toBe(false);
-    expect(text).toContain("using the access token in SOURCEFOLD_TOKEN");
-    expect(text).toContain("Desktop app: not open");
-    expect(text).toContain("Google Drive: couldn't check (Boom)");
-  });
-
-  // QA 2026-11-04 P1-1: "Signed in" was reported for a token the website refused.
-  it("says the sign-in was refused when the website rejects the token", async () => {
-    const h = await connect(registerLibraryTools, {
-      web: web({
-        "GET /drive/status": () => ({
-          status: 401,
-          json: { error: { message: "This access token isn't valid or has expired." } },
-        }),
-      }),
-      credentials: { webUrl: "https://x.test", token: "sf_bad", source: "settings", email: null },
-    });
-    const { text, isError } = await h.call("get_status");
-    expect(isError).toBe(false);
-    expect(text).not.toContain("Signed in");
-    expect(text).toContain(
-      "Not signed in: https://x.test refused the access token in SOURCEFOLD_TOKEN",
-    );
-    expect(text).toContain("isn't valid any more");
-    expect(text).not.toContain("Google Drive");
-  });
-
-  it("says an expired desktop sign-in is expired, without asking the website", async () => {
-    const fake = web();
-    const h = await connect(registerLibraryTools, {
-      web: fake,
-      credentials: {
-        webUrl: "https://x.test",
-        token: "eyJ.stale",
-        source: "desktop",
-        email: "a@b.c",
-        expiresAt: Math.floor(Date.now() / 1000) - 36_000,
-      },
-    });
-    const { text } = await h.call("get_status");
-    expect(text).toContain("Not signed in: https://x.test refused the desktop app's sign-in");
-    expect(text).toContain("has expired");
-    expect(fake.calls).toEqual([]);
-  });
-
-  it("keeps a Drive 401 apart from a refused sign-in", async () => {
-    const h = await connect(registerLibraryTools, {
-      web: web({
-        "GET /drive/status": () => ({
-          status: 401,
-          json: { error: { message: "Reconnect Google Drive in Settings." } },
-        }),
-      }),
-    });
-    const { text } = await h.call("get_status");
-    expect(text).toContain("Signed in as owner@example.com");
-    expect(text).toContain("Google Drive: couldn't check (Reconnect Google Drive in Settings.)");
-  });
-
-  // QA 2026-11-04 P1-3.
-  it("in the web connector, says the desktop app can't be reached instead of 'not open'", async () => {
-    const desktop = fakeDesktop();
-    const h = await connect(registerLibraryTools, {
-      web: web({
-        "GET /drive/status": () => ({ json: { data: { unsaved: 0, connected: true } } }),
-      }),
-      desktop,
-      mode: "remote",
-      credentials: { webUrl: "https://x.test", token: "t", source: "web", email: "a@b.c" },
-    });
-    const { text } = await h.call("get_status");
-    expect(text).toContain("using the web connector's sign-in");
-    expect(text).toContain("Desktop app: can't be reached from the web connector");
-    expect(text).not.toContain("not open");
-    expect(desktop.status).not.toHaveBeenCalled();
-  });
-
-  it("says when nobody is signed in", async () => {
-    const h = await connect(registerLibraryTools, { web: web(), credentials: null });
-    const { text } = await h.call("get_status");
-    expect(text).toContain("Not signed in");
+    expect(text).toContain("Open the Sourcefold desktop app first.");
   });
 });
 
@@ -423,17 +326,6 @@ describe("find_sources", () => {
   });
 
   // QA 2026-11-04 P1-3: "Open the desktop app" was misleading in the web connector.
-  it("in the web connector, searches titles and never asks for the desktop app", async () => {
-    const desktop = fakeDesktop();
-    const h = await connect(registerLibraryTools, { web: web(), desktop, mode: "remote" });
-    const { text, isError } = await h.call("find_sources", { query: "Title i1" });
-    expect(isError).toBe(false);
-    expect(text).toContain("[i1] YouTube · Title i1");
-    expect(text).toContain("Only titles were searched: the web connector can't search inside");
-    expect(text).not.toMatch(/desktop app/);
-    expect(desktop.search).not.toHaveBeenCalled();
-  });
-
   it("adds passages from the desktop app", async () => {
     const search = vi.fn(async () => ({
       passages: [

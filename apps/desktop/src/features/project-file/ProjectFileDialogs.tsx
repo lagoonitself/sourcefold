@@ -203,7 +203,7 @@ export function ImportProjectDialog({
   React.useEffect(() => {
     setState({ status: "preview" });
   }, [file]);
-  // Closing the window part way stops a signed-in import.
+  // Closing the window part way stops the import.
   React.useEffect(() => () => controllerRef.current?.abort(), []);
 
   const summary = file ? formatProjectFileSummary(file.summary) : "";
@@ -237,11 +237,7 @@ export function ImportProjectDialog({
   const close = () => {
     if (importing) {
       controllerRef.current?.abort();
-      toast(
-        file?.mode === "offline"
-          ? "Import cancelled. Nothing was added."
-          : "Import cancelled. What was already added stays as a project you can delete.",
-      );
+      toast("Import cancelled. Nothing was added.");
     }
     onClose();
   };

@@ -1,5 +1,5 @@
 // Builds the Claude Desktop extension: one bundled server file plus pdf.js, the manifest and the
-// icon, packed as dist/Sourcefold-Claude.mcpb (docs/dev/handoff-mcp.md).
+// icon, packed as dist/Sourcefold-Claude.mcpb.
 //
 // pdf.js stays outside the bundle: in Node it loads its worker from the file next to its own
 // module, which a bundle would break. Both files are copied in as a tiny node_modules.
@@ -20,7 +20,6 @@ const require = createRequire(import.meta.url);
 
 // The extension's version follows the desktop app's, so both ship from the same release tag.
 const version = JSON.parse(readFileSync(join(repo, "apps/desktop/package.json"), "utf8")).version;
-const defaultWebUrl = (process.env.SOURCEFOLD_WEB_URL ?? "").trim();
 
 rmSync(join(root, "dist"), { recursive: true, force: true });
 mkdirSync(join(out, "server"), { recursive: true });
@@ -39,7 +38,6 @@ await build({
   },
   define: {
     __SOURCEFOLD_VERSION__: JSON.stringify(version),
-    __SOURCEFOLD_DEFAULT_WEB_URL__: JSON.stringify(defaultWebUrl),
   },
   legalComments: "none",
   logLevel: "warning",
@@ -59,13 +57,17 @@ writeFileSync(
 cpSync(join(pdfjsDir, "LICENSE"), join(pdfjsOut, "LICENSE"));
 
 // Start the built server once, as Claude Desktop will, and list its tools into the manifest. This
-// also proves the bundle runs. No sign-in is needed to list tools.
+// also proves the bundle runs. The app does not have to be open to list tools.
 const client = new Client({ name: "sourcefold-build", version });
 await client.connect(
   new StdioClientTransport({
     command: process.execPath,
     args: [join(out, "server/index.mjs")],
-    env: { PATH: process.env.PATH ?? "", LOCALAPPDATA: join(root, "dist", "no-app-data") },
+    env: {
+      PATH: process.env.PATH ?? "",
+      LOCALAPPDATA: join(root, "dist", "no-app-data"),
+      XDG_DATA_HOME: join(root, "dist", "no-app-data"),
+    },
     stderr: "ignore",
   }),
 );

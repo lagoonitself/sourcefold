@@ -27,10 +27,6 @@ function plural(n: number, one: string, many: string): string {
 
 function keywordLine(status: SearchStatus): string {
   switch (status.state) {
-    case "needs_local_copy":
-      return "Turn on Local copy in Settings to search inside sources.";
-    case "needs_web_update":
-      return "Update the web app to search inside sources.";
     case "error":
       return status.message || "Couldn't read the search index. It will try again shortly.";
     case "indexing":
@@ -118,7 +114,6 @@ export function SearchSettings({ open }: { open: boolean }) {
   if (!available) return null;
 
   const paused = status?.state === "paused";
-  const needsFiles = status?.state === "needs_local_copy" || status?.state === "needs_web_update";
 
   const refresh = () =>
     getSearchStatus(null, EMBEDDING_MODEL_KEY)
@@ -176,10 +171,7 @@ export function SearchSettings({ open }: { open: boolean }) {
               <Search className="size-3.5 shrink-0 text-muted-foreground" />
               <span>
                 {status ? keywordLine(status) : "Checking the search index..."}
-                {status &&
-                  !needsFiles &&
-                  status.disk_bytes > 0 &&
-                  `, ${formatBytes(status.disk_bytes)} on disk`}
+                {status && status.disk_bytes > 0 && `, ${formatBytes(status.disk_bytes)} on disk`}
               </span>
             </div>
           </div>
@@ -212,7 +204,7 @@ export function SearchSettings({ open }: { open: boolean }) {
               variant="outline"
               size="sm"
               onClick={() => void togglePause()}
-              disabled={busy || !status || needsFiles}
+              disabled={busy || !status}
             >
               {paused ? "Resume" : "Pause"}
             </Button>

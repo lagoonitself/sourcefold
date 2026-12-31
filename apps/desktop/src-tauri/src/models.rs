@@ -41,6 +41,9 @@ pub struct Item {
     pub author: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author_type: Option<String>,
+    /// Whether the source has saved text. Lists leave `markdown` out and say so here.
+    #[serde(default)]
+    pub has_text: bool,
 }
 
 fn default_media() -> String {
@@ -294,17 +297,27 @@ pub struct Elsewhere {
     pub folder_path: String,
 }
 
+/// For patches: a field that is present and `null` clears the value (`Some(None)`); an absent one
+/// leaves it alone (`None`). Serde alone reads both as `None`.
+fn present<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ItemResearchPatch {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub triage: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub summary: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub author: Option<Option<String>>,
-    #[serde(default, alias = "authorType", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "present", alias = "authorType", skip_serializing_if = "Option::is_none")]
     pub author_type: Option<Option<String>>,
 }
 
@@ -392,17 +405,17 @@ pub struct CardInput {
 pub struct CardPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quote: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub seconds: Option<Option<i64>>,
-    #[serde(default, alias = "endSeconds", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "present", alias = "endSeconds", skip_serializing_if = "Option::is_none")]
     pub end_seconds: Option<Option<i64>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub url: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub note: Option<Option<String>>,
-    #[serde(default, alias = "scriptLine", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "present", alias = "scriptLine", skip_serializing_if = "Option::is_none")]
     pub script_line: Option<Option<String>>,
-    #[serde(default, alias = "sectionId", skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "present", alias = "sectionId", skip_serializing_if = "Option::is_none")]
     pub section_id: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<f64>,

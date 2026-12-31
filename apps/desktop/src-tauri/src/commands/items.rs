@@ -6,7 +6,7 @@ use crate::service::{self, CapturePayload};
 
 #[tauri::command]
 pub async fn get_items(db: State<'_, Database>, folder_id: String) -> Result<Vec<Item>, String> {
-    Ok(db.get_items(&folder_id))
+    service::list_items(&db, &folder_id).map_err(|e| e.message)
 }
 
 #[tauri::command]
@@ -40,47 +40,7 @@ pub async fn capture(
     db: State<'_, Database>,
     request: CapturePayload,
 ) -> Result<Item, String> {
-    match request {
-        CapturePayload::Substack { folder_id, capture } => {
-            service::save_substack(&db, &folder_id, capture)
-        }
-        CapturePayload::SubstackUnavailable { folder_id, url, title } => {
-            service::save_substack_unavailable(&db, &folder_id, &url, &title)
-        }
-        CapturePayload::Wikipedia { folder_id, capture } => {
-            service::save_wikipedia(&db, &folder_id, capture)
-        }
-        CapturePayload::YouTube { folder_id, capture } => {
-            service::save_source(&db, &folder_id, "youtube", capture)
-        }
-        CapturePayload::Web { folder_id, capture } => {
-            service::save_source(&db, &folder_id, "web", capture)
-        }
-        CapturePayload::Reddit { folder_id, capture } => {
-            service::save_source(&db, &folder_id, "reddit", capture)
-        }
-        CapturePayload::Pdf { folder_id, capture } => {
-            service::save_source(&db, &folder_id, "pdf", capture)
-        }
-        CapturePayload::HackerNews { folder_id, capture } => {
-            service::save_source(&db, &folder_id, "hackernews", capture)
-        }
-        CapturePayload::Bluesky { folder_id, capture } => {
-            service::save_source(&db, &folder_id, "bluesky", capture)
-        }
-        CapturePayload::SourceUnavailable {
-            folder_id,
-            source,
-            url,
-            title,
-            reason,
-        } => service::save_source_unavailable(&db, &folder_id, &source, &url, &title, &reason),
-        CapturePayload::X { folder_id, posts } => service::save_x_thread(&db, &folder_id, posts),
-        CapturePayload::Grokipedia { folder_id, url, html } => {
-            service::save_grokipedia(&db, &url, &folder_id, html.as_deref())
-        }
-    }
-    .map_err(|e| e.message)
+    service::save_capture(&db, request, false).map_err(|e| e.message)
 }
 
 #[tauri::command]
@@ -173,6 +133,17 @@ pub async fn search_items(
     project_id: Option<String>,
 ) -> Result<Vec<Item>, String> {
     db.search_items(&query, project_id.as_deref()).map_err(|e| e.to_string())
+}
+
+/// The sources whose titles match what is typed in the search box.
+#[tauri::command]
+pub async fn search_titles(
+    db: State<'_, Database>,
+    query: String,
+    project_id: Option<String>,
+    limit: u32,
+) -> Result<Vec<Item>, String> {
+    service::search_titles(&db, &query, project_id.as_deref(), limit).map_err(|e| e.message)
 }
 
 #[tauri::command]

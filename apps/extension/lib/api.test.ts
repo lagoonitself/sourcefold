@@ -1,7 +1,7 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { unwrapResponse, listFolders, createFolder, ApiError } from "./api";
-import { serveAccountChannel } from "./account-channel";
-import { invalidateTargetCache, type ResolvedTarget } from "./target";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { browser } from "wxt/browser";
+import { ApiError, createFolder, listFolders, unwrapResponse } from "./api";
+import { invalidateTargetCache } from "./target";
 
 describe("Response Unwrapper", () => {
   it("unwraps { data: [...] }", () => {
@@ -25,87 +25,64 @@ describe("Response Unwrapper", () => {
   });
 });
 
-describe("Token Security and Routing", () => {
+describe("reaching the app", () => {
   const originalFetch = globalThis.fetch;
 
-  beforeEach(() => {
-    invalidateTargetCache();
-  });
+  beforeEach(invalidateTargetCache);
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
     invalidateTargetCache();
   });
 
-  it("never sends token to desktop offline HTTP server", async () => {
-    const desktopTarget: ResolvedTarget = {
-      type: "desktop-offline",
-      displayLabel: "Saving to this computer (desktop app, offline)",
-      transport: "http",
-    };
-    serveAccountChannel({
-      resolveTarget: async () => desktopTarget,
-      fetch: async () => {
-        throw new Error("not the account");
-      },
-      status: async () => ({ signedIn: false }),
-      signIn: async () => ({ signedIn: true }),
-      signOut: async () => {},
+  it("asks the open app over loopback only", async () => {
+    const urls: string[] = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (url) => {
+      urls.push(String(url));
+      return Response.json([{ id: "f1", name: "Cars" }]);
     });
-
-    let capturedHeaders: Headers | undefined;
-    let capturedUrl: string | undefined;
-
-    globalThis.fetch = vi.fn().mockImplementation(async (url, init) => {
-      capturedUrl = String(url);
-      capturedHeaders = new Headers(init?.headers);
-      return new Response(JSON.stringify([{ id: "f_offline", name: "Offline Group" }]), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
-    });
-
-    const folders = await listFolders();
-    expect(folders).toEqual([{ id: "f_offline", name: "Offline Group" }]);
-    expect(capturedUrl).toContain("http://127.0.0.1:23456/api/folders");
-    expect(capturedHeaders?.has("Authorization")).toBe(false);
+    expect(await listFolders()).toEqual([{ id: "f1", name: "Cars" }]);
+    expect(urls).toEqual([
+      "http://127.0.0.1:23456/api/health",
+      "http://127.0.0.1:23456/api/folders",
+    ]);
   });
 
-  it("sends account requests to the background, never to the network", async () => {
-    const fetchSpy = vi.fn();
-    globalThis.fetch = fetchSpy;
-    const seen: unknown[] = [];
-    serveAccountChannel({
-      resolveTarget: async () => ({
-        type: "account",
-        via: "extension",
-        displayLabel: "Saving to your account",
-      }),
-      fetch: async (request) => {
-        seen.push(request);
-        if (request.method === "POST") {
-          return {
-            status: 409,
-            body: JSON.stringify({
-              error: { message: "Already saved", code: "duplicate", folder_name: "Cars" },
-            }),
-          };
-        }
-        return { status: 200, body: JSON.stringify({ data: [{ id: "f1", name: "Cloud" }] }) };
-      },
-      status: async () => ({ signedIn: true }),
-      signIn: async () => ({ signedIn: true }),
-      signOut: async () => {},
-    });
+  it("uses native messaging while the app is closed and keeps the app's error details", async () => {
+    globalThis.fetch = vi.fn().mockRejectedValue(new TypeError("refused"));
+    const seen: any[] = [];
+    vi.spyOn(browser.runtime, "sendNativeMessage").mockImplementation((async (
+      _host: string,
+      message: any,
+    ) => {
+      seen.push(message);
+      if (message.type === "ping") return { status: "ok", app: "sourcefold" };
+      if (message.type === "list_folders") return { data: [{ id: "f1", name: "Cars" }] };
+      return {
+        error: {
+          message: "Already saved",
+          code: "duplicate",
+          folder_name: "Cars",
+          folder_id: "f1",
+        },
+      };
+    }) as never);
 
-    expect(await listFolders()).toEqual([{ id: "f1", name: "Cloud" }]);
+    expect(await listFolders()).toEqual([{ id: "f1", name: "Cars" }]);
     const err = await createFolder({ name: "New" }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiError);
-    expect(err).toMatchObject({ status: 409, code: "duplicate", folderName: "Cars" });
-    expect(seen).toEqual([
-      { path: "/api/folders", method: "GET", body: undefined },
-      { path: "/api/folders", method: "POST", body: JSON.stringify({ name: "New" }) },
-    ]);
-    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(err).toMatchObject({
+      status: 409,
+      code: "duplicate",
+      folderName: "Cars",
+      folderId: "f1",
+    });
+    expect(seen.map((m) => m.type)).toEqual(["ping", "list_folders", "create_folder"]);
+  });
+
+  it("explains when the app can't be found", async () => {
+    globalThis.fetch = vi.fn().mockRejectedValue(new TypeError("refused"));
+    await expect(listFolders()).rejects.toThrow(/Can't reach the Sourcefold app/);
   });
 });

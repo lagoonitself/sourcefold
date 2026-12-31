@@ -8,6 +8,9 @@ export type SourceRoute =
   | { type: "web" } // the live page, as the user sees it
   | { type: "error"; message: string };
 
+export const CANNOT_SAVE_MESSAGE =
+  "This page can't be saved. Open a web page, YouTube video, Reddit, Hacker News or Bluesky post, Substack post, Grokipedia article or X post.";
+
 export const YOUTUBE_LIST_MESSAGE =
   "Open a single video to save its transcript, or add the playlist in the desktop app.";
 

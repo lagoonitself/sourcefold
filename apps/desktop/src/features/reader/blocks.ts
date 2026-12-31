@@ -34,12 +34,24 @@ export function blockRange(block: HTMLElement): Range {
   return range;
 }
 
+/**
+ * Index of the first block whose bottom edge is below `line`, or the number of blocks. Blocks are
+ * in reading order, so their bottom edges only go down and a handful of measurements is enough.
+ */
+export function firstBlockBelow(blocks: ArrayLike<Element>, line: number): number {
+  let low = 0;
+  let high = blocks.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (blocks[middle].getBoundingClientRect().bottom > line) high = middle;
+    else low = middle + 1;
+  }
+  return low;
+}
+
 /** First block whose bottom edge is below the top of the scroll area (what the reader sees). */
 export function firstVisibleBlock(blocks: HTMLElement[], containerTop: number): HTMLElement | null {
-  for (const block of blocks) {
-    if (block.getBoundingClientRect().bottom > containerTop + 4) return block;
-  }
-  return blocks[blocks.length - 1] ?? null;
+  return blocks[firstBlockBelow(blocks, containerTop + 4)] ?? blocks[blocks.length - 1] ?? null;
 }
 
 export function highlightIdInBlock(block: HTMLElement): string | null {

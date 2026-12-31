@@ -1,62 +1,156 @@
-import { segmentsForRange } from "./anchoring";
-import { textNodesOf } from "./dom-anchoring";
+import { wrapRange } from "./dom-anchoring";
 import type { TextRange } from "./find-text";
+import { TextIndex } from "./text-index";
 
 /**
- * The DOM side of find in this source. Find marks are `<mark data-find>` elements that wrap pieces
- * of text nodes, exactly as highlight marks do, so `textContent` and every text offset stay the
- * same. They are separate from highlight marks (another attribute and class), are never saved, and
- * `clearMarks` in dom-anchoring.ts leaves them alone.
+ * The DOM side of find in this source. Matches are painted with the CSS Custom Highlight API: the
+ * page itself stays as it is, so a long article isn't laid out again on every letter you type.
+ *
+ * Engines without it get `<mark data-find>` elements that wrap pieces of text nodes, exactly as
+ * highlight marks do, so `textContent` and every text offset stay the same. They are separate from
+ * highlight marks (another attribute and class), are never saved, and `clearMarks` in
+ * dom-anchoring.ts leaves them alone.
  */
 
 export const FIND_ATTR = "data-find";
 export const FIND_CLASS = "reader-find";
 export const FIND_CURRENT_CLASS = "is-find-current";
+/** Names of the CSS highlights (`::highlight(...)` in reader.css). */
+const FIND_HIGHLIGHT = "reader-find";
+const FIND_CURRENT_HIGHLIGHT = "reader-find-current";
 
-/** Parents whose whitespace-only text nodes sit between blocks; a mark there would be invalid. */
-const STRUCTURAL_PARENTS = new Set([
-  "UL",
-  "OL",
-  "TABLE",
-  "THEAD",
-  "TBODY",
-  "TFOOT",
-  "TR",
-  "BLOCKQUOTE",
-  "DIV",
-]);
+export interface FindMatch {
+  root: HTMLElement;
+  range: TextRange;
+}
+
+export interface FindPaint {
+  /** Gives one match the current look; -1 gives it to none. */
+  setCurrent: (index: number) => void;
+  /** Where a match starts on screen (viewport pixels), or null when it isn't on the page. */
+  topOf: (index: number) => number | null;
+  /** Call after the text nodes were split or joined (a highlight was added or removed). */
+  refresh: () => void;
+  clear: () => void;
+}
+
+/** Paints the matches; `clear` the last paint first. */
+export function paintFind(matches: FindMatch[]): FindPaint {
+  const canHighlight = typeof Highlight !== "undefined" && Boolean(globalThis.CSS?.highlights);
+  return canHighlight ? paintWithHighlights(matches) : paintWithMarks(matches);
+}
+
+function paintWithHighlights(matches: FindMatch[]): FindPaint {
+  let indexes = new Map<HTMLElement, TextIndex>();
+  let current = -1;
+
+  const segmentsOf = ({ root, range }: FindMatch) => {
+    let index = indexes.get(root);
+    if (!index) {
+      index = new TextIndex(root);
+      indexes.set(root, index);
+    }
+    return index.segments(range.start, range.end);
+  };
+  // Static ranges: the browser would keep thousands of live ones up to date on every change.
+  const rangesOf = (match: FindMatch): StaticRange[] => {
+    const segments = segmentsOf(match);
+    if (segments.length === 0) return [];
+    const first = segments[0];
+    const last = segments[segments.length - 1];
+    return [
+      new StaticRange({
+        startContainer: first.node,
+        startOffset: first.from,
+        endContainer: last.node,
+        endOffset: last.to,
+      }),
+    ];
+  };
+  const paintCurrent = () => {
+    const match = matches[current];
+    if (!match) {
+      CSS.highlights.delete(FIND_CURRENT_HIGHLIGHT);
+      return;
+    }
+    const highlight = new Highlight(...rangesOf(match));
+    highlight.priority = 1;
+    CSS.highlights.set(FIND_CURRENT_HIGHLIGHT, highlight);
+  };
+  const paintAll = () => {
+    const highlight = new Highlight();
+    for (const match of matches) for (const range of rangesOf(match)) highlight.add(range);
+    CSS.highlights.set(FIND_HIGHLIGHT, highlight);
+  };
+  paintAll();
+
+  return {
+    setCurrent: (index) => {
+      current = index;
+      paintCurrent();
+    },
+    topOf: (index) => {
+      const first = matches[index] && segmentsOf(matches[index])[0];
+      if (!first) return null;
+      const range = document.createRange();
+      range.setStart(first.node, first.from);
+      range.setEnd(first.node, first.to);
+      return range.getBoundingClientRect().top;
+    },
+    refresh: () => {
+      indexes = new Map();
+      paintAll();
+      paintCurrent();
+    },
+    clear: () => {
+      CSS.highlights.delete(FIND_HIGHLIGHT);
+      CSS.highlights.delete(FIND_CURRENT_HIGHLIGHT);
+    },
+  };
+}
+
+function paintWithMarks(matches: FindMatch[]): FindPaint {
+  const roots = [...new Set(matches.map((match) => match.root))];
+  const marks = roots.flatMap((root) =>
+    applyFindMarks(
+      root,
+      matches.filter((match) => match.root === root).map((match) => match.range),
+    ),
+  );
+  let current = -1;
+  const setCurrent = (index: number) => {
+    for (const el of marks[current] ?? []) el.classList.remove(FIND_CURRENT_CLASS);
+    current = index;
+    for (const el of marks[current] ?? []) el.classList.add(FIND_CURRENT_CLASS);
+  };
+  return {
+    setCurrent,
+    topOf: (index) => marks[index]?.[0]?.getBoundingClientRect().top ?? null,
+    // The marks are elements, so they move along with the text around them.
+    refresh: () => {},
+    clear: () => roots.forEach(clearFindMarks),
+  };
+}
 
 /** Wraps each range in `<mark data-find>` pieces. Returns the marks of every range, in order. */
-export function applyFindMarks(root: Node, ranges: TextRange[]): HTMLElement[][] {
-  const nodes = textNodesOf(root);
-  const lengths = nodes.map((n) => n.data.length);
+function applyFindMarks(root: Node, ranges: TextRange[]): HTMLElement[][] {
+  const index = new TextIndex(root);
   const result: HTMLElement[][] = ranges.map(() => []);
-  // Last range first: splitting a text node keeps its start where it was, so the lengths measured
-  // up front stay right for every range that lies before.
+  // Last range first: splitting a text node keeps its start where it was, so the index stays
+  // right for every range that lies before.
   for (let r = ranges.length - 1; r >= 0; r--) {
-    const { start, end } = ranges[r];
-    const marks: HTMLElement[] = [];
-    for (const { index, from, to } of segmentsForRange(lengths, start, end)) {
-      const node = nodes[index];
-      const parentTag = node.parentElement?.tagName ?? "";
-      if (STRUCTURAL_PARENTS.has(parentTag) && !node.data.slice(from, to).trim()) continue;
-      let target = node;
-      if (from > 0) target = node.splitText(from);
-      if (to - from < target.data.length) target.splitText(to - from);
+    result[r] = wrapRange(index, ranges[r].start, ranges[r].end, () => {
       const mark = document.createElement("mark");
       mark.className = FIND_CLASS;
       mark.setAttribute(FIND_ATTR, "");
-      target.replaceWith(mark);
-      mark.append(target);
-      marks.push(mark);
-    }
-    result[r] = marks;
+      return mark;
+    });
   }
   return result;
 }
 
 /** Takes every find mark off the page and joins the split text nodes again. */
-export function clearFindMarks(root: Element): void {
+function clearFindMarks(root: Element): void {
   const parents = new Set<Node>();
   for (const mark of Array.from(root.querySelectorAll("mark[" + FIND_ATTR + "]"))) {
     const parent = mark.parentNode;
@@ -72,12 +166,9 @@ const FLASH_LIMIT = 12;
 
 /** The paragraphs, list items and headings the range touches, for the landing flash. */
 export function blocksInRange(root: Element, range: TextRange): HTMLElement[] {
-  const nodes = textNodesOf(root);
-  const lengths = nodes.map((n) => n.data.length);
-  const segments = segmentsForRange(lengths, range.start, range.end);
   const blocks: HTMLElement[] = [];
-  for (const { index } of segments) {
-    const block = nodes[index].parentElement?.closest<HTMLElement>(FLASH_BLOCKS) ?? null;
+  for (const { node } of new TextIndex(root).segments(range.start, range.end)) {
+    const block = node.parentElement?.closest<HTMLElement>(FLASH_BLOCKS) ?? null;
     if (block && root.contains(block) && !blocks.includes(block)) blocks.push(block);
     if (blocks.length >= FLASH_LIMIT) break;
   }
@@ -86,14 +177,12 @@ export function blocksInRange(root: Element, range: TextRange): HTMLElement[] {
 
 /** A DOM range over [start, end) of `root`'s text, for measuring where it sits on screen. */
 export function domRangeFor(root: Node, range: TextRange): Range | null {
-  const nodes = textNodesOf(root);
-  const lengths = nodes.map((n) => n.data.length);
-  const segments = segmentsForRange(lengths, range.start, range.end);
+  const segments = new TextIndex(root).segments(range.start, range.end);
   if (segments.length === 0) return null;
   const first = segments[0];
   const last = segments[segments.length - 1];
   const dom = document.createRange();
-  dom.setStart(nodes[first.index], first.from);
-  dom.setEnd(nodes[last.index], last.to);
+  dom.setStart(first.node, first.from);
+  dom.setEnd(last.node, last.to);
   return dom;
 }

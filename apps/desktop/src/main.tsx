@@ -12,9 +12,7 @@ import "@fontsource-variable/literata/opsz-italic.css";
 import "@fontsource-variable/atkinson-hyperlegible-next/wght.css";
 import "@fontsource-variable/atkinson-hyperlegible-next/wght-italic.css";
 import { App } from "./App";
-import { AuthProvider } from "./features/auth";
 import { isMacPlatform } from "./features/shortcuts/key-utils";
-import { LiveSyncProvider } from "./features/sync/LiveSyncProvider";
 import "./index.css";
 
 // Lets CSS make room for the macOS traffic lights, which sit over the app (see tauri.conf.json).
@@ -23,11 +21,7 @@ if (isMacPlatform()) document.documentElement.classList.add("platform-mac");
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <MotionConfig reducedMotion="user">
-      <AuthProvider>
-        <LiveSyncProvider>
-          <App />
-        </LiveSyncProvider>
-      </AuthProvider>
+      <App />
       <Toaster
         position="bottom-right"
         theme="system"

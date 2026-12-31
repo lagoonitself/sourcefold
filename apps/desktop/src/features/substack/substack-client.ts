@@ -11,7 +11,7 @@ import { capture, checkUrl, isTauri } from "@/lib/api";
 import type { Item } from "@/lib/types";
 
 // Substack posts are always fetched by this computer (with the user's cookie for paid posts) and
-// then saved through the normal capture path: to the web account when signed in, to disk offline.
+// then saved through the normal capture path: to disk.
 
 export interface SubstackCookieStatus {
   configured: boolean;

@@ -108,11 +108,25 @@ interface FootnoteRefToken extends Tokens.Generic {
   label: string;
 }
 
+const FOOTNOTE_DEF_START = /\[\^[^\]\s]+\]:/y;
+const BLANK_LINE = / *\n/y;
+
 const footnoteDefExtension: TokenizerAndRendererExtension = {
   name: "footnoteDef",
   level: "block",
+  // marked asks this for every paragraph with the whole rest of the document. Only a definition
+  // inside that paragraph can cut it short, so the search stops at the first blank line; reading
+  // on made long articles with many footnotes take far longer than their length.
   start(src) {
-    return /^\[\^[^\]\s]+\]:/m.exec(src)?.index;
+    for (let line = 0; ;) {
+      FOOTNOTE_DEF_START.lastIndex = line;
+      if (FOOTNOTE_DEF_START.test(src)) return line;
+      const end = src.indexOf("\n", line);
+      if (end === -1) return undefined;
+      line = end + 1;
+      BLANK_LINE.lastIndex = line;
+      if (BLANK_LINE.test(src)) return undefined;
+    }
   },
   tokenizer(src) {
     const match = /^\[\^([^\]\s]+)\]:[ \t]*([^\n]*)((?:\n(?: {2,}|\t)[^\n]*)*)/.exec(src);

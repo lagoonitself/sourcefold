@@ -103,7 +103,7 @@ describe("renderXThreadMarkdown", () => {
     expect(md).toBe(expected);
   });
 
-  it("renders linear thread with > prefixes for subsequent posts", () => {
+  it("keeps an author's own thread in one column", () => {
     const nodes: XTreeNode[] = [
       {
         id: "1",
@@ -138,9 +138,9 @@ describe("renderXThreadMarkdown", () => {
       "\n" +
       "First post in thread.\n" +
       "\n" +
-      "> **Jane Doe** (@jane) · 2026-10-01 · [link](https://x.com/jane/status/101)\n" +
-      ">\n" +
-      "> Second post in thread.\n";
+      "**Jane Doe** (@jane) · 2026-10-01 · [link](https://x.com/jane/status/101)\n" +
+      "\n" +
+      "Second post in thread.\n";
 
     expect(md).toBe(expected);
   });
@@ -191,15 +191,46 @@ describe("renderXThreadMarkdown", () => {
       "\n" +
       "Root post.\n" +
       "\n" +
-      "> **Jane Doe** (@jane) · 2026-10-01 · [link](https://x.com/jane/status/101)\n" +
+      "**Jane Doe** (@jane) · 2026-10-01 · [link](https://x.com/jane/status/101)\n" +
+      "\n" +
+      "Second post in the thread.\n" +
+      "\n" +
+      "> **Sam Lee** (@sam) · 2026-10-02 · [link](https://x.com/sam/status/200)\n" +
       ">\n" +
-      "> Second post in the thread.\n" +
-      ">\n" +
-      "> > **Sam Lee** (@sam) · 2026-10-02 · [link](https://x.com/sam/status/200)\n" +
-      "> >\n" +
-      '> > A reply or repost added later with "Add to this thread".\n';
+      '> A reply or repost added later with "Add to this thread".\n';
 
     expect(md).toBe(expected);
+  });
+
+  it("puts replies to a post before the author's next post", () => {
+    const post = (id: string, parentId: string | null, handle: string, position: number) => ({
+      id,
+      parentId,
+      position,
+      postUrl: `https://x.com/${handle}/status/${id}`,
+      authorName: handle,
+      handle,
+      authorUrl: `https://x.com/${handle}`,
+      postedAt: null,
+      text: `Text ${id}`,
+    });
+    const md = renderXThreadMarkdown(
+      [
+        post("1", null, "jane", 0),
+        post("2", "1", "Jane", 1),
+        post("3", "2", "jane", 2),
+        post("4", "1", "sam", 3),
+        post("5", "4", "sam", 4),
+      ],
+      "Order",
+    );
+    expect(md.match(/^.*Text \d/gm)).toEqual([
+      "Text 1",
+      "> Text 4",
+      "> Text 5",
+      "Text 2",
+      "Text 3",
+    ]);
   });
 
   it("handles missing or invalid date by omitting the date and bullet", () => {

@@ -1,39 +1,22 @@
 import { browser } from "wxt/browser";
-import { detectSource } from "@sourcefold/core";
+import { detectSource, sourceFetchFromGlobalFetch } from "@sourcefold/core";
 import { saveGrokipedia, ApiError } from "../lib/api";
 import { getLastFolderId, clearLastFolderId } from "../lib/last-folder";
-import { invalidateTargetCache } from "../lib/target";
-import {
-  accountFetch,
-  accountStatus,
-  resetAccountClients,
-  resolveAccountTarget,
-  signIn,
-  signOut,
-} from "../lib/account";
-import { serveAccountChannel } from "../lib/account-channel";
-import {
-  checkInExtension,
-  createExtensionLinkQueue,
-  listenForLinkQueue,
-  readLinkBadge,
-} from "../lib/link-queue/start";
-import { canSkipTick, quietKey, readQuietMemo, writeQuietMemo } from "../lib/link-queue/quiet";
-import { clearShelfIndex, findShelfLink, refreshShelfIndex, SHELF_INDEX_KEY } from "../lib/shelf";
+import { hackerNewsRequest } from "../lib/hacker-news-fetch";
+import { getPendingPdf } from "../lib/pending-pdf";
+import { resolveTarget } from "../lib/target";
+import { findShelfLink, refreshShelfIndex, SHELF_INDEX_KEY } from "../lib/shelf";
 
 const SUCCESS_COLOR = "#1F5E4E";
 const ERROR_COLOR = "#B42318";
-const ATTENTION_COLOR = "#B54708";
 const SHELF_INK_COLOR = "#1C2533";
 const BADGE_CLEAR_ALARM = "sourcefold-clear-badge";
-const LINK_QUEUE_ALARM = "sourcefold-link-queue";
 
 interface Badge {
   text: string;
   color: string;
 }
 
-let attentionBadgeOn = false;
 /** The badge the existing code last put on the toolbar icon for every tab, or null. */
 let shownBadge: Badge | null = null;
 
@@ -41,44 +24,6 @@ let shownBadge: Badge | null = null;
 // note dot on the active tab), so the existing badge wins on every tab.
 const badgedTabs = new Set<number>();
 const SHELF_NOTE_BADGE: Badge = { text: "•", color: SHELF_INK_COLOR };
-
-/** Orange count of links that need the person (open an app, Allow, sign in, Retry). */
-async function showAttentionBadge(text: string, title: string) {
-  attentionBadgeOn = true;
-  await browser.action.setBadgeBackgroundColor({ color: ATTENTION_COLOR });
-  await browser.action.setBadgeText({ text });
-  await browser.action.setTitle({ title });
-  shownBadge = { text, color: ATTENTION_COLOR };
-  void applyShelfBadges();
-}
-
-async function clearAttentionBadge() {
-  if (!attentionBadgeOn) return;
-  attentionBadgeOn = false;
-  await browser.action.setBadgeText({ text: "" });
-  await browser.action.setTitle({ title: "Sourcefold" });
-  shownBadge = null;
-  void applyShelfBadges();
-}
-
-/** A green check is on the icon; the count waits until it clears. */
-let celebratingUntil = 0;
-
-/** Updates the badge; answers whether links are still open, or null when it couldn't tell. */
-async function refreshLinkBadge(): Promise<boolean | null> {
-  if (Date.now() < celebratingUntil) return null;
-  const badge = await readLinkBadge();
-  if (!badge) return null;
-  if (badge.text) await showAttentionBadge(badge.text, badge.title);
-  else await clearAttentionBadge();
-  return badge.open;
-}
-
-async function showLinksSavedBadge() {
-  celebratingUntil = Date.now() + 5000;
-  attentionBadgeOn = false;
-  await showSuccessBadge(5000);
-}
 
 async function showSuccessBadge(ms = 3000) {
   await browser.action.setBadgeBackgroundColor({ color: SUCCESS_COLOR });
@@ -136,71 +81,20 @@ async function applyShelfBadges(tabId?: number, url?: string): Promise<void> {
 }
 
 export default defineBackground(() => {
-  // The popup and options page save and sign in through here (lib/account-channel.ts).
-  serveAccountChannel({
-    resolveTarget: (forceRefresh) => resolveAccountTarget(forceRefresh),
-    fetch: accountFetch,
-    status: accountStatus,
-    signIn: async () => {
-      const status = await signIn();
-      await showSuccessBadge().catch(() => {});
-      return status;
-    },
-    signOut: async () => {
-      await signOut();
-      await clearShelfIndex().catch(() => {});
-    },
-  });
-
   browser.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
-    if ("supabaseConfig" in changes) resetAccountClients();
-    else if ("connectionMode" in changes) invalidateTargetCache();
-    if ("connectionMode" in changes) void clearShelfIndex().catch(() => {});
     if (SHELF_INDEX_KEY in changes) void applyShelfBadges();
   });
 
-  const linkQueue = createExtensionLinkQueue({
-    onState: async () => {
-      await refreshLinkBadge().catch(() => {});
-    },
-    onSaved: () => {
-      void showLinksSavedBadge().catch(() => {});
-    },
-  });
-  listenForLinkQueue(linkQueue);
-  const tick = async () => {
-    const check = await checkInExtension();
-    const key = quietKey(check);
-    if (canSkipTick(await readQuietMemo(), key)) return;
-    await linkQueue.run();
-    const open = await refreshLinkBadge().catch(() => null);
-    // Remember the stamp from before the run: if the run changed anything, the next stamp
-    // differs and the next tick is a full one, which confirms it.
-    await writeQuietMemo(key && open !== null ? { key, quiet: !open } : null);
-  };
-  void browser.alarms.create(LINK_QUEUE_ALARM, { periodInMinutes: 0.5 });
-  void tick();
-
   browser.alarms.onAlarm.addListener(async (alarm) => {
-    if (alarm.name === BADGE_CLEAR_ALARM) {
-      celebratingUntil = 0;
-      const badge = await readLinkBadge();
-      if (badge?.text) {
-        await showAttentionBadge(badge.text, badge.title);
-        return;
-      }
-      attentionBadgeOn = false;
-      shownBadge = null;
-      await browser.action.setBadgeText({ text: "" });
-      await browser.action.setTitle({ title: "Sourcefold" });
-      void applyShelfBadges();
-      return;
-    }
-    if (alarm.name === LINK_QUEUE_ALARM) await tick();
+    if (alarm.name !== BADGE_CLEAR_ALARM) return;
+    shownBadge = null;
+    await browser.action.setBadgeText({ text: "" });
+    await browser.action.setTitle({ title: "Sourcefold" });
+    void applyShelfBadges();
   });
 
-  // The shelf badge: looked up from the cache on every tab change. The network is only used by
+  // The shelf badge: looked up from the cache on every tab change. The app is only asked by
   // refreshShelfIndex, which runs at most every five minutes.
   browser.tabs.onActivated.addListener(({ tabId }) => {
     void applyShelfBadges(tabId);
@@ -213,8 +107,21 @@ export default defineBackground(() => {
     badgedTabs.delete(tabId);
   });
 
+  browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    const url = hackerNewsRequest(message);
+    if (!url) return;
+    sourceFetchFromGlobalFetch()({ url }).then(sendResponse, () => sendResponse(null));
+    return true;
+  });
+
+  // The user allowed a PDF's site and that closed the popup: open it again to finish the save. A
+  // popup that stayed open has cleared the pending save by then.
+  browser.permissions.onAdded.addListener(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    if (await getPendingPdf()) await browser.action.openPopup().catch(() => {});
+  });
+
   browser.runtime.onStartup.addListener(() => {
-    void tick();
     void applyShelfBadges();
     void refreshShelfIndex().catch(() => {});
   });
@@ -239,8 +146,8 @@ export default defineBackground(() => {
           return;
         }
 
-        const target = await resolveAccountTarget();
-        if (target.type === "signed-out" || target.type === "error") {
+        const target = await resolveTarget();
+        if (target.type === "missing") {
           await showErrorBadge(target.displayLabel);
           return;
         }

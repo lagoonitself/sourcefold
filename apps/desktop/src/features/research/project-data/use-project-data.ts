@@ -20,7 +20,7 @@ import {
   updateCard,
 } from "@/lib/api";
 import { onRefresh } from "@/lib/refresh";
-import { isSessionExpiredError } from "@/lib/remote-client";
+import { reuseUnchanged } from "@/lib/stable";
 import type { MergeResult } from "@/lib/types";
 import { errorMessage } from "@/lib/utils";
 import {
@@ -69,6 +69,17 @@ interface Stored {
   data: ProjectDataState;
   loaded: boolean;
   error: string | null;
+}
+
+/** The loaded data, keeping the parts on screen that did not change (see `reuseUnchanged`). */
+function reuseData(shown: Stored, projectId: string, loaded: ProjectDataState): ProjectDataState {
+  if (shown.projectId !== projectId) return loaded;
+  const cards = reuseUnchanged(shown.data.cards, loaded.cards);
+  const sections = reuseUnchanged(shown.data.sections, loaded.sections);
+  const items = reuseUnchanged(shown.data.items, loaded.items);
+  const same =
+    cards === shown.data.cards && sections === shown.data.sections && items === shown.data.items;
+  return same ? shown.data : { cards, sections, items };
 }
 
 /**
@@ -129,12 +140,16 @@ export function useProjectData(projectId: string | null): ProjectData {
       }
       commit({
         projectId: id,
-        data: { cards, sections: sortSections(sections), items },
+        data: reuseData(storedRef.current, id, {
+          cards,
+          sections: sortSections(sections),
+          items,
+        }),
         loaded: true,
         error: null,
       });
     } catch (err) {
-      if (requestId !== requestRef.current || isSessionExpiredError(err)) return;
+      if (requestId !== requestRef.current) return;
       const message = errorMessage(err, "Couldn't load the project's cards.");
       const current = storedRef.current;
       commit({

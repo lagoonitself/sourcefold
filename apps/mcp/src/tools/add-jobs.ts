@@ -8,14 +8,8 @@ import {
   waitUnlessStopped,
   youTubeGapMs,
 } from "@sourcefold/core/capture";
-import {
-  isCloudRefusal,
-  listCollection,
-  saveLink,
-  type LinkDeps,
-  type LinkKind,
-} from "../links/save-link";
-import { messageOf, queuedForDesktopMessage } from "./format";
+import { listCollection, saveLink, type LinkDeps, type LinkKind } from "../links/save-link";
+import { messageOf } from "./format";
 
 // Background jobs for add_links. A Claude tool call is cut off after a minute or so, and a
 // playlist takes far longer (YouTube is paced like the desktop's Add links: 2–5 s between videos,
@@ -34,7 +28,6 @@ export type RowStatus =
   | "unavailable"
   | "paid"
   | "paused"
-  | "queued"
   | "failed"
   | "skipped";
 
@@ -143,7 +136,6 @@ const DONE: ReadonlySet<RowStatus> = new Set([
   "paid",
   "failed",
   "skipped",
-  "queued",
 ]);
 
 export function isRowDone(row: JobRow): boolean {
@@ -399,15 +391,8 @@ export class AddJobs {
       } catch (err) {
         if (stopped()) {
           Object.assign(next, { status: "waiting", message: null, resumeAt: null });
-        } else if (await this.queueRefused(job, next, deps, err)) {
-          // The desktop or extension now owns this row.
         } else if (next.kind === "x") {
-          Object.assign(next, {
-            status: "skipped",
-            resumeAt: null,
-            message:
-              "X posts need Chrome with the Sourcefold extension. Sign in to Sourcefold to queue this link.",
-          });
+          Object.assign(next, { status: "skipped", resumeAt: null, message: messageOf(err) });
         } else if (youTube && isYouTubeRateLimit(err)) {
           youTubeLimited = true;
           Object.assign(next, {
@@ -441,39 +426,6 @@ export class AddJobs {
       this.onJobFinished?.(job);
     } catch (err) {
       console.error("[sourcefold] onJobFinished error:", err);
-    }
-  }
-
-  private async queueRefused(job: AddJob, row: JobRow, deps: LinkDeps, err: unknown) {
-    const needs = row.kind === "x" ? "browser" : isCloudRefusal(err) ? "desktop" : null;
-    if (!needs) return false;
-    let signedIn = false;
-    try {
-      signedIn = Boolean(deps.api?.credentials?.());
-    } catch {
-      signedIn = false;
-    }
-    if (!signedIn) return false;
-
-    const reason =
-      row.kind === "x"
-        ? "Needs Chrome with the Sourcefold extension."
-        : queuedForDesktopMessage("Claude Desktop couldn't fetch this link", messageOf(err));
-    try {
-      await deps.api.post("/link-queue", {
-        folder_id: job.groupId,
-        added_by: deps.addedBy ?? "Claude",
-        links: [{ url: row.url, kind: row.kind, needs, message: reason }],
-      });
-      Object.assign(row, { status: "queued", message: reason, resumeAt: null });
-      return true;
-    } catch (queueError) {
-      Object.assign(row, {
-        status: "failed",
-        message: `Could not add this link to the queue: ${messageOf(queueError)}`,
-        resumeAt: null,
-      });
-      return true;
     }
   }
 
@@ -556,10 +508,7 @@ export class AddJobs {
       const at = job.rows.indexOf(r);
       job.rows.splice(at, 1, ...rows);
     } catch (err) {
-      // A refused playlist, channel or publication waits for the desktop app, like a single link.
-      if (!(await this.queueRefused(job, r, deps, err))) {
-        Object.assign(r, { status: "failed", message: messageOf(err) });
-      }
+      Object.assign(r, { status: "failed", message: messageOf(err) });
     } finally {
       this.notify(job);
     }

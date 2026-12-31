@@ -1,6 +1,5 @@
 // Fetches a Reddit post with Reddit's public `.json`, no library and no login.
-// Reddit refuses many cloud addresses with a 403; the callers say to use the desktop app or
-// the extension, which fetch from the reader's own connection.
+// Reddit often refuses it with a 403. The extension then reads the open page (`page.ts`).
 
 import type { SourceExtractResult } from "../capture-types";
 import type { SourceFetch, SourceFetchResponse } from "../source-fetch";
@@ -17,7 +16,7 @@ export interface RedditFetchOptions {
 const JSON_HEADERS = { Accept: "application/json" };
 
 const BLOCKED_MESSAGE =
-  "Reddit blocked this request. Save Reddit threads with the desktop app or the Sourcefold extension.";
+  "Reddit blocked this request. Open the post in your browser and save it with the Sourcefold extension.";
 
 function checkStatus(response: SourceFetchResponse): void {
   const { status } = response;

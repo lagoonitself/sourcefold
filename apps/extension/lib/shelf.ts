@@ -50,7 +50,7 @@ async function cacheLinks(links: ShelfLink[]): Promise<void> {
   await writeIndex({ ...index, byKey });
 }
 
-/** Every link on the shelf, as the account (or the desktop app offline) holds them. */
+/** Every link on the shelf, as the desktop app holds them. */
 export function listShelf(): Promise<ShelfLink[]> {
   return sourcefoldRequest<ShelfLink[]>({ type: "list_shelf" }, "/api/shelf");
 }
@@ -102,7 +102,7 @@ export function refreshShelfIndex(options: { force?: boolean } = {}): Promise<vo
   return inFlight;
 }
 
-/** Drops the cached index, for example on sign-out or when the connection mode changes. */
+/** Drops the cached index. */
 export async function clearShelfIndex(): Promise<void> {
   lastAttempt = 0;
   await browser.storage.local.remove(SHELF_INDEX_KEY);

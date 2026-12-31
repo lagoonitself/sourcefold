@@ -69,14 +69,11 @@ export type SaveOutcome =
 export interface LinkDeps {
   api: WebApi;
   desktop: DesktopBridge;
-  addedBy?: string;
   sourceFetch: SourceFetch;
   /** Guarded `fetch` for libraries that take a WHATWG fetch (Wikipedia). */
   publicFetch: typeof fetch;
   /** Whether the desktop app answered when the job started (paid Substack posts need it). */
   desktopOpen: boolean;
-  /** Remote add-links queues paid posts instead of creating a placeholder item. */
-  deferUnavailable?: boolean;
 }
 
 export interface CheckUrlResult {
@@ -85,7 +82,7 @@ export interface CheckUrlResult {
   elsewhere?: { item_id: string; folder_id: string; folder_path?: string } | null;
 }
 
-// Claude Desktop runs this server in its own Electron runtime, where pdf.js doesn't detect Node,
+// Claude may run this server in its own Electron runtime, where pdf.js doesn't detect Node,
 // never picks its worker file and failed every PDF with 'No "GlobalWorkerOptions.workerSrc"
 // specified.' Handing it the worker module makes it parse in this process on any runtime.
 const loadPdfJs: LoadPdfJs = async () => {
@@ -163,30 +160,6 @@ async function captureOrDuplicate(
   }
 }
 
-/** Whether the user's own computer or browser should retry a cloud fetch. */
-const REFUSAL_STATUSES = new Set([401, 403, 407, 429, 451, 503]);
-
-export function isCloudRefusal(err: unknown): boolean {
-  if (err instanceof ApiError) return err.status === 0 || REFUSAL_STATUSES.has(err.status);
-  if (err instanceof SourceError) {
-    if (err.code === "blocked") return true;
-    if (err.code !== "fetch_failed") return false;
-    // "The site answered HTTP 400 instead of the page" is the page's own answer: another computer
-    // would get it too. No status means the request never got an answer (network, reset).
-    const status = /\bHTTP (\d{3})\b/.exec(err.message)?.[1];
-    if (!status) return true;
-    const code = Number(status);
-    return code >= 500 || REFUSAL_STATUSES.has(code);
-  }
-  // Wikipedia turns timeouts, network errors, 429 and 5xx into "fetch_failed".
-  if (err instanceof WikipediaError) return err.code === "fetch_failed";
-  if (!(err instanceof Error)) return false;
-  if (err.name === "AbortError" || err.name === "TimeoutError") return true;
-  return /captcha|bot check|refused (?:the )?(?:request|connection)|blocked this request|too many requests|timed? ?out|timeout|network|connection (?:reset|closed|refused)|socket|fetch failed|\b(?:401|403|407|429|451|503)\b/i.test(
-    err.message,
-  );
-}
-
 export async function saveLink(
   url: string,
   kind: LinkKind,
@@ -207,7 +180,7 @@ export async function saveLink(
       return saveSource(url, groupId, deps, signal, allowDuplicates, requestTimeoutMs);
     case "x":
       throw new Error(
-        "X posts are saved with the Sourcefold extension: open the post in Chrome and click Save.",
+        "X posts are saved with the Sourcefold extension: open the post in your browser and click Save.",
       );
     case "publication":
     case "youtube_list":
@@ -413,22 +386,20 @@ async function saveSubstack(
       : cookieSent.get(res.url)
         ? "Paid post. Your Substack cookie didn't unlock it: you may not subscribe, or the cookie expired."
         : "Paid post. Add your Substack cookie in the desktop app's Settings to save paid posts you subscribe to.";
-    if (!deps.deferUnavailable) {
-      try {
-        await capture(
-          api,
-          {
-            kind: "substack_unavailable",
-            folder_id: groupId,
-            url: parsed.url,
-            title: parsed.title,
-            ...(allowDuplicates ? { allow_duplicate: true } : {}),
-          },
-          timeoutMs,
-        );
-      } catch (err) {
-        if (!isDuplicateError(err)) throw err;
-      }
+    try {
+      await capture(
+        api,
+        {
+          kind: "substack_unavailable",
+          folder_id: groupId,
+          url: parsed.url,
+          title: parsed.title,
+          ...(allowDuplicates ? { allow_duplicate: true } : {}),
+        },
+        timeoutMs,
+      );
+    } catch (err) {
+      if (!isDuplicateError(err)) throw err;
     }
     return { status: "paid", title: parsed.title, message: reason };
   }

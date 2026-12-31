@@ -1,15 +1,42 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
-import type { ReadingFlow } from "./use-reading-flow";
+import { useReadingPlace, type ReadingFlow } from "./use-reading-flow";
 
 /**
  * What sits beside the text on a wide sheet: the contents on the left and the footnotes on the
  * right, plus the small card a footnote reference shows on hover when its note isn't beside it.
  */
 
-export function progressLabel(flow: ReadingFlow): string {
-  const percent = `${Math.round(flow.progress * 100)}%`;
-  return flow.minutesLeft ? `${percent}, ${flow.minutesLeft} min left` : percent;
+/** "42%, 12 min left". */
+export function ProgressLabel({ flow }: { flow: ReadingFlow }) {
+  return useReadingPlace(flow.place, ({ progress, minutesLeft }) => {
+    const percent = `${Math.round(progress * 100)}%`;
+    return minutesLeft ? `${percent}, ${minutesLeft} min left` : percent;
+  });
+}
+
+/** "12 min left" in the toolbar; nothing in the last minute. */
+export function MinutesLeft({ flow }: { flow: ReadingFlow }) {
+  const minutes = useReadingPlace(flow.place, (place) => place.minutesLeft);
+  if (!minutes) return null;
+  return (
+    <span className="mr-1.5 hidden whitespace-nowrap text-[12.5px] tabular-nums text-muted-foreground @[760px]/reader:inline">
+      {minutes} min left
+    </span>
+  );
+}
+
+/** The thin line under the toolbar that fills as you read. */
+export function ProgressLine({ flow }: { flow: ReadingFlow }) {
+  const progress = useReadingPlace(flow.place, (place) => place.progress);
+  return (
+    <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 -bottom-px h-[2px]">
+      <div
+        className="h-full origin-left bg-foreground/60"
+        style={{ transform: `scaleX(${progress})` }}
+      />
+    </div>
+  );
 }
 
 /** The article's headings; the section you're in has the highlighter's soft fill. */
@@ -23,6 +50,7 @@ export function ContentsList({
   className?: string;
 }) {
   const listRef = React.useRef<HTMLDivElement | null>(null);
+  const current = useReadingPlace(flow.place, (place) => place.current);
   const minLevel = flow.outline.reduce((min, entry) => Math.min(min, entry.level), 6);
 
   // Keep the current section in view inside the list (never scroll the article from here).
@@ -34,7 +62,7 @@ export function ContentsList({
     if (top < list.scrollTop + 24 || top > list.scrollTop + list.clientHeight - 48) {
       list.scrollTop = top - list.clientHeight / 3;
     }
-  }, [flow.current]);
+  }, [current]);
 
   return (
     <div ref={listRef} className={cn("overflow-y-auto overscroll-contain", className)}>
@@ -43,7 +71,7 @@ export function ContentsList({
           <button
             key={entry.id}
             type="button"
-            aria-current={index === flow.current ? "location" : undefined}
+            aria-current={index === current ? "location" : undefined}
             onClick={() => {
               flow.jumpTo(entry);
               onPick?.();
@@ -51,7 +79,7 @@ export function ContentsList({
             style={{ paddingLeft: `${8 + (entry.level - minLevel) * 12}px` }}
             className={cn(
               "w-full cursor-pointer rounded-[7px] py-1 pr-2 text-left text-[13px] leading-[18px] transition-colors duration-100",
-              index === flow.current
+              index === current
                 ? "bg-marker-soft font-medium text-foreground"
                 : "text-muted-foreground hover:bg-muted hover:text-foreground",
             )}
@@ -71,7 +99,7 @@ export function ContentsRail({ flow }: { flow: ReadingFlow }) {
       <div className="mb-2 flex items-baseline justify-between gap-2 px-2">
         <span className="text-[12px] font-medium leading-4 text-muted-foreground">Contents</span>
         <span className="text-[12px] leading-4 tabular-nums text-muted-foreground">
-          {progressLabel(flow)}
+          <ProgressLabel flow={flow} />
         </span>
       </div>
       <ContentsList flow={flow} className="min-h-0 flex-1" />
@@ -125,7 +153,7 @@ const NOTE_GAP = 10;
  * overlap are pushed down. Positions are set on the elements directly, measured whenever the
  * text or the margin changes size.
  */
-export function Sidenotes({
+export const Sidenotes = React.memo(function Sidenotes({
   bodyRef,
   bodyHtml,
   flashHref,
@@ -196,13 +224,13 @@ export function Sidenotes({
       ))}
     </div>
   );
-}
+});
 
 /**
  * Hovering or focusing a `[12]` shows its note in a small card under it. With the notes in the
  * margin, only later references to a note get the card (the first one's note is beside it).
  */
-export function FootnotePeek({
+export const FootnotePeek = React.memo(function FootnotePeek({
   bodyRef,
   wrapperRef,
   bodyHtml,
@@ -286,4 +314,4 @@ export function FootnotePeek({
       <span className="text-muted-foreground" dangerouslySetInnerHTML={{ __html: peek.html }} />
     </div>
   );
-}
+});

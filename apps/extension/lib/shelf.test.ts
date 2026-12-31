@@ -10,8 +10,7 @@ import {
   updateShelfLink,
   SHELF_REFRESH_MS,
 } from "./shelf";
-import { serveAccountChannel } from "./account-channel";
-import { invalidateTargetCache, type ResolvedTarget } from "./target";
+import { invalidateTargetCache } from "./target";
 
 const NOW = "2026-11-05T10:00:00.000Z";
 
@@ -41,7 +40,7 @@ function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-describe("shelf through the account", () => {
+describe("shelf", () => {
   const originalFetch = globalThis.fetch;
   let seen: { path: string; method?: string; body?: string }[];
   let answer: (path: string, method: string, body?: string) => { status: number; body: string };
@@ -52,20 +51,13 @@ describe("shelf through the account", () => {
     await browser.storage.local.clear();
     seen = [];
     answer = () => json(200, { data: [] });
-    const accountTarget: ResolvedTarget = {
-      type: "account",
-      via: "extension",
-      displayLabel: "Saving to your account",
-    };
-    serveAccountChannel({
-      resolveTarget: async () => accountTarget,
-      fetch: async (request) => {
-        seen.push(request);
-        return answer(request.path, request.method ?? "GET", request.body);
-      },
-      status: async () => ({ signedIn: true }),
-      signIn: async () => ({ signedIn: true }),
-      signOut: async () => {},
+    globalThis.fetch = vi.fn().mockImplementation(async (input, init) => {
+      const { pathname, search } = new URL(String(input));
+      if (pathname === "/api/health") return Response.json({ status: "ok" });
+      const request = { path: pathname + search, method: init?.method ?? "GET", body: init?.body };
+      seen.push(request);
+      const { status, body } = answer(request.path, request.method, request.body);
+      return new Response(body, { status, headers: { "Content-Type": "application/json" } });
     });
   });
 
@@ -150,53 +142,6 @@ describe("shelf through the account", () => {
 
     await refreshShelfIndex({ force: true });
     expect(seen).toHaveLength(3);
-  });
-});
-
-describe("shelf while the desktop app is offline", () => {
-  const originalFetch = globalThis.fetch;
-
-  beforeEach(async () => {
-    invalidateTargetCache();
-    await browser.storage.local.clear();
-  });
-
-  afterEach(() => {
-    globalThis.fetch = originalFetch;
-    invalidateTargetCache();
-  });
-
-  it("calls the loopback server and never sends a token", async () => {
-    const desktopTarget: ResolvedTarget = {
-      type: "desktop-offline",
-      displayLabel: "Saving to this computer (desktop app, offline)",
-      transport: "http",
-    };
-    serveAccountChannel({
-      resolveTarget: async () => desktopTarget,
-      fetch: async () => {
-        throw new Error("not the account");
-      },
-      status: async () => ({ signedIn: false }),
-      signIn: async () => ({ signedIn: true }),
-      signOut: async () => {},
-    });
-
-    let url = "";
-    let headers: Headers | undefined;
-    globalThis.fetch = vi.fn().mockImplementation(async (input, init) => {
-      url = String(input);
-      headers = new Headers(init?.headers);
-      return new Response(JSON.stringify({ data: { added: [link()], existing: [] } }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
-    });
-
-    const result = await addToShelf({ url: "https://example.com/docs" });
-    expect(result.added).toEqual([link()]);
-    expect(url).toBe("http://127.0.0.1:23456/api/shelf");
-    expect(headers?.has("Authorization")).toBe(false);
   });
 });
 

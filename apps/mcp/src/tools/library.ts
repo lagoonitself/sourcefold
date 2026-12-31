@@ -1,9 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { sameTag } from "@sourcefold/core";
 import { z } from "zod";
-import { NOT_SIGNED_IN_MESSAGE } from "../config";
-import { DesktopClosedError } from "../desktop-bridge";
-import { ApiError, SIGN_IN_REJECTED } from "../web-api";
+import { DESKTOP_CLOSED_MESSAGE, DesktopClosedError } from "../desktop-bridge";
+import { ApiError } from "../web-api";
 import type { Folder, Item } from "../types";
 import { defineTool, type ToolContext } from "./define";
 import {
@@ -47,83 +46,14 @@ export function registerLibraryTools(server: McpServer, ctx: ToolContext): void 
     name: "get_status",
     title: "Sourcefold status",
     description:
-      ctx.mode === "remote"
-        ? "Shows who Sourcefold is signed in as and the Google Drive state (connected, how many changes are not saved yet). Use it first when something fails."
-        : "Shows who Sourcefold is signed in as on this computer, whether the Sourcefold desktop app is open (and its mode), and the Google Drive state (connected, how many changes are not saved yet). Use it first when something fails, or to check which features are available: searching inside sources and show_in_app need the desktop app to be open.",
+      "Says whether the Sourcefold desktop app is open on this computer, and its version. The library lives in the app, so every tool needs it open. Use it first when something fails.",
     input: {},
     readOnly: true,
     idempotent: true,
-    run: async (_args, { api, desktop }) => {
-      const lines: string[] = [];
-      const creds = api.credentials();
-
-      // The Drive status call doubles as the sign-in check: a token that exists isn't one the
-      // website still accepts (QA 2026-11-04 P1-1).
-      let driveLine: string | null = null;
-      let rejected: string | null = null;
-      if (creds) {
-        try {
-          const drive = await api.get<{
-            unsaved?: number;
-            last_saved_at?: string | null;
-            connected?: boolean;
-          }>("/drive/status");
-          if (!drive.connected) {
-            driveLine = "Google Drive: not connected. Connect it in the web app's Settings.";
-          } else {
-            const last = formatDate(drive.last_saved_at);
-            const unsaved = drive.unsaved ?? 0;
-            driveLine = `Google Drive: connected, ${unsaved === 0 ? "everything is saved" : `${plural(unsaved, "change")} not saved yet (save_to_drive saves them)`}${last ? `, last saved ${last}` : ""}.`;
-          }
-        } catch (err) {
-          if (err instanceof ApiError && err.code === SIGN_IN_REJECTED) {
-            rejected = messageOf(err);
-          } else {
-            driveLine = `Google Drive: couldn't check (${messageOf(err)})`;
-          }
-        }
-      }
-
-      if (!creds) {
-        lines.push(`Not signed in. ${NOT_SIGNED_IN_MESSAGE}`);
-      } else {
-        const how =
-          creds.source === "desktop"
-            ? "the desktop app's sign-in"
-            : creds.source === "web"
-              ? "the web connector's sign-in"
-              : "the access token in SOURCEFOLD_TOKEN (Claude Desktop → Settings → Extensions → Sourcefold, or your MCP client's settings)";
-        if (rejected) {
-          lines.push(
-            `Not signed in: ${creds.supabase ? "Sourcefold" : creds.webUrl} refused ${how}. ${rejected}`,
-          );
-        } else {
-          const where = creds.supabase ? "" : ` at ${creds.webUrl}`;
-          lines.push(`Signed in${creds.email ? ` as ${creds.email}` : ""}${where}, using ${how}.`);
-        }
-      }
-
-      const app = ctx.mode === "remote" ? null : await desktop.status();
-      if (ctx.mode === "remote") {
-        lines.push(
-          "Desktop app: can't be reached from the web connector (it runs on Sourcefold's server, not on your computer), so searching inside sources and opening things in the app aren't available here. Links that need your computer wait until the Sourcefold desktop app is open (get_add_progress lists them).",
-        );
-      } else if (!app) {
-        lines.push(
-          "Desktop app: not open. Searching inside sources and show_in_app need it open; everything else works without it.",
-        );
-      } else {
-        const mode =
-          app.mode === "signed_in"
-            ? "signed in"
-            : app.mode === "offline"
-              ? "offline mode (it works from this computer's own library)"
-              : "signed out";
-        lines.push(`Desktop app: open, version ${app.version}, ${mode}.`);
-      }
-
-      if (driveLine) lines.push(driveLine);
-      return lines.join("\n");
+    run: async (_args, { desktop }) => {
+      const app = await desktop.status();
+      if (!app) return `The Sourcefold desktop app isn't open. ${DESKTOP_CLOSED_MESSAGE}`;
+      return `The Sourcefold desktop app is open, version ${app.version}. The library is on this computer.`;
     },
   });
 
@@ -189,7 +119,7 @@ export function registerLibraryTools(server: McpServer, ctx: ToolContext): void 
     },
     readOnly: true,
     idempotent: true,
-    run: async ({ project_id, group_id, include_sources, compact }, { api, mode }) => {
+    run: async ({ project_id, group_id, include_sources, compact }, { api }) => {
       const index = await loadFolderIndex(api);
       const project = requireFolder(index, project_id, "project");
       const startGroup = group_id ? requireFolder(index, group_id, "group") : null;
@@ -220,7 +150,7 @@ export function registerLibraryTools(server: McpServer, ctx: ToolContext): void 
       let total = 0;
       for (const value of loaded.values()) if (Array.isArray(value)) total += value.length;
       if (!include_sources) total = groups.reduce((sum, g) => sum + sourcesIn(g), 0);
-      const isCompact = mode !== "remote" && (compact || total > TREE_URL_LIMIT);
+      const isCompact = compact || total > TREE_URL_LIMIT;
       const withUrls = !isCompact && total <= TREE_URL_LIMIT;
 
       const lines: string[] = [];
@@ -391,9 +321,7 @@ export function registerLibraryTools(server: McpServer, ctx: ToolContext): void 
     name: "find_sources",
     title: "Find sources",
     description:
-      ctx.mode === "remote"
-        ? "Searches the library for sources whose title contains the words, each with its group. Pass project_id to stay inside one project. Then use read_source with a source id to read it. This web connector can't search inside sources' text (that needs Claude Desktop with the Sourcefold extension and the desktop app), so to find a passage, read the likely sources' outlines."
-        : "Searches the library. Always finds sources whose title contains the words. With inside_text (the default) and the Sourcefold desktop app open, it also finds passages inside the sources' text and the user's highlights and notes, each with the source, its group, the heading it is under, a snippet with the matched words in **bold**, and the video time for YouTube. With the desktop app closed only titles are searched, and the reply says so. Pass project_id to stay inside one project. Then use read_source with a source id to read it.",
+      "Searches the library. Always finds sources whose title contains the words. With inside_text (the default) it also finds passages inside the sources' text and the user's highlights and notes, each with the source, its group, the heading it is under, a snippet with the matched words in **bold**, and the video time for YouTube. Pass project_id to stay inside one project. Then use read_source with a source id to read it.",
     input: {
       query: z.string().min(1).describe("Words to look for."),
       project_id: z
@@ -403,11 +331,7 @@ export function registerLibraryTools(server: McpServer, ctx: ToolContext): void 
       inside_text: z
         .boolean()
         .default(true)
-        .describe(
-          ctx.mode === "remote"
-            ? "Not available in the web connector (only titles are searched here)."
-            : "Also search the text inside sources (needs the desktop app to be open). Default true.",
-        ),
+        .describe("Also search the text inside sources. Default true."),
     },
     readOnly: true,
     idempotent: true,
@@ -437,12 +361,7 @@ export function registerLibraryTools(server: McpServer, ctx: ToolContext): void 
         lines.push(`No source title contains "${query}".`);
       }
 
-      if (inside_text && ctx.mode === "remote") {
-        lines.push(
-          "",
-          "Only titles were searched: the web connector can't search inside sources' text.",
-        );
-      } else if (inside_text) {
+      if (inside_text) {
         try {
           const found = await desktop.search({
             query,

@@ -140,7 +140,7 @@ pub fn service_error_response(err: ServiceError, origin: Option<&str>) -> Respon
     json_response(status, json!({ "error": err }), origin)
 }
 
-fn percent_decode(input: &str) -> String {
+pub(crate) fn percent_decode(input: &str) -> String {
     let mut bytes = Vec::new();
     let mut chars = input.bytes();
     while let Some(b) = chars.next() {
@@ -168,7 +168,7 @@ fn percent_decode(input: &str) -> String {
     String::from_utf8_lossy(&bytes).to_string()
 }
 
-fn parse_query_param(query: &str, key: &str) -> Option<String> {
+pub(crate) fn parse_query_param(query: &str, key: &str) -> Option<String> {
     for pair in query.split('&') {
         let mut parts = pair.splitn(2, '=');
         if let (Some(k), Some(v)) = (parts.next(), parts.next()) {
@@ -360,7 +360,7 @@ pub fn handle_request_with_agent(
     // reachable with the key.
     if agent::is_agent_path(path) {
         return match agent_ctx {
-            Some(ctx) => agent::handle(ctx, db_arc, method, path, body, headers),
+            Some(ctx) => agent::handle(ctx, db_arc, method, path, query, body, headers),
             None => forbidden_response(),
         };
     }
@@ -385,9 +385,6 @@ pub fn handle_request_with_agent(
     let allowed_origin = match origin {
         Some(orig) => {
             if !is_allowed_origin(orig) {
-                return forbidden_response();
-            }
-            if path == "/api/session" && !orig.starts_with("chrome-extension://") {
                 return forbidden_response();
             }
             Some(orig)
@@ -441,14 +438,6 @@ pub fn handle_request_with_agent(
         // Health & Status
         (&Method::Get, "/api/health") | (&Method::Get, "/api/status") => {
             json_response(200, json!({ "status": "ok", "app": "sourcefold-desktop" }), allowed_origin)
-        }
-
-        // Extension session contract
-        (&Method::Get, "/api/session") => {
-            let session_data =
-                crate::session::session_json(crate::session::load_session().as_ref());
-
-            json_response(200, json!({ "data": session_data }), allowed_origin)
         }
 
         // Native messaging host status
@@ -969,7 +958,7 @@ pub fn start_local_server(
 
 /// Agent requests run on their own thread: a slow search or Substack fetch must not hold up the
 /// extension's requests. More than this many at once are turned away.
-const MAX_AGENT_REQUESTS: usize = 8;
+const MAX_AGENT_REQUESTS: usize = 32;
 static AGENT_REQUESTS_IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
 
 struct InFlightGuard;
@@ -1138,18 +1127,13 @@ mod tests {
     }
 
     #[test]
-    fn test_server_session_endpoint() {
-        let _guard = crate::session::TEST_SESSION_MUTEX.lock().unwrap();
+    fn test_server_origin_rules() {
         let db = create_test_db();
-        let temp_dir = std::env::temp_dir().join(format!("srv_sess_{}", uuid::Uuid::new_v4()));
-        let session_file = temp_dir.join("session.json");
-        crate::session::set_session_path_override(Some(session_file.clone()));
-
         // Case 1: Missing Origin without fallback header -> 403 Forbidden
         let headers_no_origin = vec![
             Header::from_bytes(&b"Host"[..], &b"127.0.0.1:23456"[..]).unwrap(),
         ];
-        let resp = handle_request(&db, &Method::Get, "/api/session", "", &[], &headers_no_origin);
+        let resp = handle_request(&db, &Method::Get, "/api/folders", "", &[], &headers_no_origin);
         assert_eq!(resp.status_code().0, 403);
         assert!(!resp.headers().iter().any(|h| h.field.as_str().as_str().eq_ignore_ascii_case("Access-Control-Allow-Origin")));
 
@@ -1158,7 +1142,7 @@ mod tests {
             Header::from_bytes(&b"Host"[..], &b"127.0.0.1:23456"[..]).unwrap(),
             Header::from_bytes(&b"X-Sourcefold-Extension"[..], native_installer::PINNED_EXTENSION_ID.as_bytes()).unwrap(),
         ];
-        let resp = handle_request(&db, &Method::Get, "/api/session", "", &[], &headers_fallback_valid);
+        let resp = handle_request(&db, &Method::Get, "/api/folders", "", &[], &headers_fallback_valid);
         assert_eq!(resp.status_code().0, 200);
 
         // Case 1c: Missing Origin WITH invalid X-Sourcefold-Extension header -> 403 Forbidden
@@ -1166,7 +1150,7 @@ mod tests {
             Header::from_bytes(&b"Host"[..], &b"127.0.0.1:23456"[..]).unwrap(),
             Header::from_bytes(&b"X-Sourcefold-Extension"[..], &b"unauthorized_ext_id"[..]).unwrap(),
         ];
-        let resp = handle_request(&db, &Method::Get, "/api/session", "", &[], &headers_fallback_bad);
+        let resp = handle_request(&db, &Method::Get, "/api/folders", "", &[], &headers_fallback_bad);
         assert_eq!(resp.status_code().0, 403);
 
         // Case 2: Forbidden Origin -> 403 Forbidden without CORS header
@@ -1174,7 +1158,7 @@ mod tests {
             Header::from_bytes(&b"Host"[..], &b"127.0.0.1:23456"[..]).unwrap(),
             Header::from_bytes(&b"Origin"[..], &b"https://evil.com"[..]).unwrap(),
         ];
-        let resp = handle_request(&db, &Method::Get, "/api/session", "", &[], &headers_evil);
+        let resp = handle_request(&db, &Method::Get, "/api/folders", "", &[], &headers_evil);
         assert_eq!(resp.status_code().0, 403);
         assert!(!resp.headers().iter().any(|h| h.field.as_str().as_str().eq_ignore_ascii_case("Access-Control-Allow-Origin")));
 
@@ -1183,39 +1167,12 @@ mod tests {
             Header::from_bytes(&b"Host"[..], &b"127.0.0.1:23456"[..]).unwrap(),
             Header::from_bytes(&b"Origin"[..], &b"chrome-extension://unauthorized_ext_id"[..]).unwrap(),
         ];
-        let resp = handle_request(&db, &Method::Get, "/api/session", "", &[], &headers_bad_ext);
+        let resp = handle_request(&db, &Method::Get, "/api/folders", "", &[], &headers_bad_ext);
         assert_eq!(resp.status_code().0, 403);
 
-        // Case 3: Localhost Origin (valid for other endpoints, but session strictly requires chrome-extension)
-        let headers_localhost = vec![
-            Header::from_bytes(&b"Host"[..], &b"127.0.0.1:23456"[..]).unwrap(),
-            Header::from_bytes(&b"Origin"[..], &b"http://localhost:5173"[..]).unwrap(),
-        ];
-        let resp = handle_request(&db, &Method::Get, "/api/session", "", &[], &headers_localhost);
-        assert_eq!(resp.status_code().0, 403);
-
-        // Case 4: Signed out state with valid extension Origin
-        let resp = handle_request(&db, &Method::Get, "/api/session", "", &[], &standard_headers());
+        // Case 3: The pinned extension's Origin -> 200 OK
+        let resp = handle_request(&db, &Method::Get, "/api/folders", "", &[], &standard_headers());
         assert_eq!(resp.status_code().0, 200);
-        let json_body = read_json_response(resp);
-        assert_eq!(json_body["data"]["signedIn"], false);
-
-        // Case 5: Signed in state with valid extension Origin
-        let sess = crate::session::test_session();
-        crate::session::save_session_to(&session_file, &sess).unwrap();
-
-        let resp = handle_request(&db, &Method::Get, "/api/session", "", &[], &standard_headers());
-        assert_eq!(resp.status_code().0, 200);
-        let json_body = read_json_response(resp);
-        assert_eq!(json_body["data"]["signedIn"], true);
-        assert_eq!(json_body["data"]["accessToken"], sess.access_token);
-        assert_eq!(json_body["data"]["supabaseUrl"], sess.supabase_url);
-        assert_eq!(json_body["data"]["userId"], sess.user_id);
-        assert_eq!(json_body["data"]["email"], "user@example.com");
-
-        crate::session::clear_session_from(&session_file).unwrap();
-        crate::session::set_session_path_override(None);
-        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 
     #[test]
@@ -1743,7 +1700,7 @@ mod tests {
         ];
 
         // 1. Session endpoint rejected
-        let resp_sess = handle_request(&db, &Method::Get, "/api/session", "", &[], &headers);
+        let resp_sess = handle_request(&db, &Method::Get, "/api/folders", "", &[], &headers);
         assert_eq!(resp_sess.status_code().0, 403);
 
         // 2. Reading endpoint rejected
@@ -1881,7 +1838,7 @@ mod tests {
             .unwrap(),
             Header::from_bytes(&b"X-Sourcefold-Extension"[..], &b"foreignextensionid"[..]).unwrap(),
         ];
-        let resp = handle_request(&db, &Method::Get, "/api/session", "", &[], &headers);
+        let resp = handle_request(&db, &Method::Get, "/api/folders", "", &[], &headers);
         assert_eq!(resp.status_code().0, 403);
     }
 
@@ -1893,7 +1850,7 @@ mod tests {
             Header::from_bytes(&b"Host"[..], &b"127.0.0.1:23456"[..]).unwrap(),
             Header::from_bytes(&b"Origin"[..], ext_origin.as_bytes()).unwrap(),
         ];
-        let resp = handle_request(&db, &Method::Options, "/api/session", "", &[], &headers);
+        let resp = handle_request(&db, &Method::Options, "/api/folders", "", &[], &headers);
         assert_eq!(resp.status_code().0, 204);
         assert!(header_value(&resp, "Access-Control-Allow-Headers")
             .unwrap()
@@ -1920,7 +1877,7 @@ mod tests {
             Header::from_bytes(&b"Host"[..], &b"127.0.0.1:23456"[..]).unwrap(),
             Header::from_bytes(&b"Origin"[..], &b"chrome-extension://foreignextensionid"[..]).unwrap(),
         ];
-        let resp = handle_request(&db, &Method::Options, "/api/session", "", &[], &foreign);
+        let resp = handle_request(&db, &Method::Options, "/api/folders", "", &[], &foreign);
         assert_eq!(resp.status_code().0, 403);
     }
 

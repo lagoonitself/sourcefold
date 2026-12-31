@@ -17,6 +17,8 @@ This module extracts the target post and its author's connected thread from a li
    - Extracts post text faithfully: `<br>` tags become newlines (`\n`), emojis (`img[alt]`) are replaced with their alt text, and truncated `t.co` links end-resolved via `title` (or trimmed of trailing `…`). If a post is media-only, text defaults to `""`.
    - Captures visible text as-is if truncated by a "Show more" link without clicking or mutating the DOM.
 
+   - Pages without any `data-testid` post use X's newer markup (`NEW_*` selectors, `readNewMarkupPost()`): the handle and ID come from the post's own permalink, the time from the ID, and quoted posts are the `article` inside `[data-slot="embedded-tweet-frame"]`. X serves it to signed-out readers since December 2026.
+
 3. **Author's Connected Thread Assembly**:
    - Locates the index of the target post matching the status ID. If missing, returns an error prompting the user to scroll to it.
    - Walks upward from the target post while contiguous preceding articles share the same author handle.

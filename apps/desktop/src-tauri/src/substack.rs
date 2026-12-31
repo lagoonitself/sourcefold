@@ -63,7 +63,7 @@ fn cookie_path() -> PathBuf {
             return p.clone();
         }
     }
-    crate::session::app_data_dir().join("substack_cookie.json")
+    crate::paths::app_data_dir().join("substack_cookie.json")
 }
 
 pub fn load_cookie() -> Option<StoredCookie> {

@@ -84,8 +84,6 @@ pub fn handle_native_request(db_mutex: &Arc<Mutex<Database>>, req: Value) -> Val
             "app": "sourcefold"
         }),
 
-        "get_session" => crate::session::session_json(crate::session::load_session().as_ref()),
-
         // The Link Shelf (docs/dev/PLAN-shelf.md): the same answers as /api/shelf on the loopback.
         "list_shelf" | "add_shelf_links" | "update_shelf_link" => {
             use crate::shelf_store::{ShelfLinkInput, ShelfLinkPatch};
@@ -492,7 +490,6 @@ pub fn run_native_messaging_host(db: Arc<Mutex<Database>>) -> Result<(), Box<dyn
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session;
     use std::io::Cursor;
 
     #[test]
@@ -524,33 +521,6 @@ mod tests {
         let list = list_res.as_array().unwrap();
         assert!(list.iter().any(|f| f["id"] == "general"));
         assert!(list.iter().any(|f| f["id"] == folder_id && f["name"] == "Native Research"));
-    }
-
-    #[test]
-    fn test_handle_native_get_session() {
-        let _guard = session::TEST_SESSION_MUTEX.lock().unwrap();
-        let db = Arc::new(Mutex::new(Database::open_in_memory().unwrap()));
-        let temp_dir = std::env::temp_dir().join(format!("native_sess_{}", uuid::Uuid::new_v4()));
-        let session_file = temp_dir.join("session.json");
-        session::set_session_path_override(Some(session_file.clone()));
-
-        // Signed out state
-        let res_out = handle_native_request(&db, json!({ "type": "get_session" }));
-        assert_eq!(res_out["signedIn"], false);
-
-        // Signed in state
-        let sess = session::test_session();
-        session::save_session_to(&session_file, &sess).unwrap();
-
-        let res_in = handle_native_request(&db, json!({ "type": "get_session" }));
-        assert_eq!(res_in["signedIn"], true);
-        assert_eq!(res_in["accessToken"], sess.access_token);
-        assert_eq!(res_in["supabaseUrl"], sess.supabase_url);
-        assert_eq!(res_in["email"], "user@example.com");
-
-        session::clear_session_from(&session_file).unwrap();
-        session::set_session_path_override(None);
-        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 
     #[test]

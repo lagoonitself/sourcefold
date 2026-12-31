@@ -25,13 +25,11 @@ import {
 import { AppSidebar } from "@/features/shell/AppSidebar";
 import { TopBar } from "@/features/shell/TopBar";
 import { useSidebar } from "@/features/shell/use-sidebar";
-import { getBackupEnabled, SAVE_TO_DRIVE_EVENT } from "@/features/drive";
 import { AddLinksDialog } from "@/features/grokipedia/AddLinksDialog";
 import { SearchDialog } from "@/features/search/SearchDialog";
 import { MeaningIndexer } from "@/features/search/embedding";
 import type { NoteHit, PassageHit } from "@/features/search/search-api";
 import { SettingsDialog } from "@/features/settings/SettingsDialog";
-import { UpdateWatcher } from "@/features/updates/UpdateWatcher";
 import { useAgentEvents } from "@/features/claude/use-agent-events";
 import type { ShowNavigation } from "@/features/claude/agent-show";
 import { NoteDialog } from "@/features/items/NoteDialog";
@@ -46,7 +44,7 @@ import { isMacPlatform, isTypingContext, matchesKeyCombo } from "@/features/shor
 import type { Folder, Item } from "@/lib/types";
 import { archiveProject, getFolders, getItem, getItems, openImage } from "@/lib/api";
 import { REFRESH_EVENT, refreshAffects } from "@/lib/refresh";
-import { isRemoteConfigured, isSessionExpiredError } from "@/lib/remote-client";
+import { reuseUnchanged, useStableCallback } from "@/lib/stable";
 import { openUrl, cn, errorMessage } from "@/lib/utils";
 import { useProjectData } from "@/features/research/project-data/use-project-data";
 import { projectViewCounts } from "@/features/research/project-data/project-data-model";
@@ -119,6 +117,8 @@ export function App() {
 
   // State: Projects and folders
   const [folders, setFolders] = React.useState<Folder[]>([]);
+  // Until the projects are here, nothing says there are none.
+  const [foldersLoaded, setFoldersLoaded] = React.useState(false);
   const [activeProjectId, setActiveProjectId] = React.useState<string | null>(null);
   const [activeFolderId, setActiveFolderId] = React.useState<string | null>(null);
   const [focusedFolderId, setFocusedFolderId] = React.useState<string | null>(null);
@@ -235,27 +235,6 @@ export function App() {
     }
   }, []);
 
-  // A saved link from the "Links from Claude" panel opens its source like the palette does.
-  const openLinkedItem = React.useCallback(async (itemId: string) => {
-    try {
-      const source = await getItem(itemId);
-      openSource(source, {
-        image: (image) => {
-          openImage(image).catch((err) =>
-            toast.error(errorMessage(err, "Couldn't open that image.")),
-          );
-        },
-        reader: (item) => {
-          setReaderHighlightId(null);
-          setReaderItem(item);
-        },
-        browser: (url) => void openUrl(url),
-      });
-    } catch (err) {
-      toast.error(errorMessage(err, "Couldn't open that source."));
-    }
-  }, []);
-
   // Open reader for a research card
   const handleOpenCard = React.useCallback(
     async (card: Card) => {
@@ -322,18 +301,18 @@ export function App() {
   activeFolderIdRef.current = activeFolderId;
   const focusedItemIdRef = React.useRef(focusedItemId);
   focusedItemIdRef.current = focusedItemId;
-  // Only the newest response may update state (a sign-in or sign-out can overlap a slow request).
+  // Only the newest response may update state.
   const foldersRequestRef = React.useRef(0);
   const itemsRequestRef = React.useRef(0);
 
-  // Load folders / projects. Also repairs the selection when what it points at is gone, e.g.
-  // after signing in or out switches the data source.
+  // Load folders / projects. Also repairs the selection when what it points at is gone.
   const refreshFolders = React.useCallback(async () => {
     const requestId = ++foldersRequestRef.current;
     try {
       const allFolders = await getFolders(true);
       if (requestId !== foldersRequestRef.current) return;
-      setFolders(allFolders);
+      setFolders((shown) => reuseUnchanged(shown, allFolders));
+      setFoldersLoaded(true);
 
       const byId = new Map(allFolders.map((f) => [f.id, f]));
       const rootIdOf = (id: string): string | null => {
@@ -364,7 +343,7 @@ export function App() {
         prev && nextProject && rootIdOf(prev) === nextProject ? prev : null,
       );
     } catch (err: any) {
-      if (!isSessionExpiredError(err)) toast.error(err.message || "Failed to load folders");
+      toast.error(err.message || "Failed to load folders");
     }
   }, []);
 
@@ -383,13 +362,13 @@ export function App() {
     try {
       const data = await getItems(activeFolderId);
       if (requestId !== itemsRequestRef.current) return;
-      setItems(data);
+      setItems((shown) => reuseUnchanged(shown, data));
       const focused = focusedItemIdRef.current;
       if (data.length > 0 && !(focused && data.some((i) => i.id === focused))) {
         setFocusedItemId(data[0].id);
       }
     } catch (err: any) {
-      if (!isSessionExpiredError(err)) toast.error(err.message || "Failed to load items");
+      toast.error(err.message || "Failed to load items");
     }
   }, [activeFolderId]);
 
@@ -397,24 +376,15 @@ export function App() {
     void refreshItems();
   }, [refreshItems]);
 
-  // Refreshes reload the groups and the open list when they changed (lib/refresh.ts). Signing in
-  // or out swaps the data source, so drop everything shown from the old one before reloading.
+  // Refreshes reload the groups and the open list when they changed (lib/refresh.ts).
   React.useEffect(() => {
     const handleRefreshEvent = (event?: Event) => {
       if (!event || refreshAffects(event, ["folders"])) void refreshFolders();
       if (!event || refreshAffects(event, ["items", "x_posts"])) void refreshItems();
     };
-    const handleAuthChanged = () => {
-      setItems([]);
-      setFocusedItemId(null);
-      setReaderItem(null);
-      handleRefreshEvent();
-    };
     window.addEventListener(REFRESH_EVENT, handleRefreshEvent);
-    window.addEventListener("sourcefold:auth-changed", handleAuthChanged);
     return () => {
       window.removeEventListener(REFRESH_EVENT, handleRefreshEvent);
-      window.removeEventListener("sourcefold:auth-changed", handleAuthChanged);
     };
   }, [refreshFolders, refreshItems]);
 
@@ -474,17 +444,6 @@ export function App() {
     setActiveFolderId(projectGroups[nextIndex].id);
     setFocusedFolderId(projectGroups[nextIndex].id);
   }, [projectGroups, activeFolderId]);
-
-  // Action: Save to Google Drive. The top bar's Drive status runs the save and shows its progress.
-  const handleSaveToDrive = React.useCallback(() => {
-    if (!isRemoteConfigured()) {
-      toast.info("Sign in to save to Google Drive. Offline sources are already on this computer.");
-      return;
-    }
-    // Backup to Google Drive is off: the shortcut does nothing.
-    if (!getBackupEnabled()) return;
-    window.dispatchEvent(new Event(SAVE_TO_DRIVE_EVENT));
-  }, []);
 
   // Action: Refresh
   const handleRefresh = React.useCallback(async () => {
@@ -563,9 +522,6 @@ export function App() {
           if (activeFolderId) setNewNoteOpen(true);
           else toast.info("Select a group first to create a note");
           break;
-        case "app.save-to-drive":
-          void handleSaveToDrive();
-          break;
         case "app.settings":
           setSettingsOpen(true);
           break;
@@ -618,7 +574,6 @@ export function App() {
       activeFolderId,
       isProjectWithNoGroups,
       currentProject,
-      handleSaveToDrive,
       handleRefresh,
       handlePreviousGroup,
       handleNextGroup,
@@ -684,9 +639,6 @@ export function App() {
       if (activeFolderId) {
         setNewNoteOpen(true);
       }
-    },
-    onSaveToGoogleDrive: () => {
-      void handleSaveToDrive();
     },
     onSettings: () => setSettingsOpen(true),
     onToggleSidebar: sidebar.toggle,
@@ -835,11 +787,11 @@ export function App() {
             onRefresh={refreshFolders}
             onRequestFocusList={() => setActiveRegion("list")}
           />
-        ) : (
+        ) : foldersLoaded ? (
           <p className="px-3 py-6 text-[13px] leading-[19px] text-muted-foreground">
             Your groups show here once you create a project.
           </p>
-        )
+        ) : null
       }
     />
   );
@@ -905,8 +857,6 @@ export function App() {
             canAddLinks={canAddLinks}
             projectView={projectView}
             shelfOpen={shelfOpen}
-            folders={folders}
-            onOpenLinkedItem={(id) => void openLinkedItem(id)}
           />
 
           {shelfOpen ? (
@@ -1020,7 +970,7 @@ export function App() {
               isFocusedRegion={activeRegion === "list"}
               onOpenReader={handleOpenSource}
             />
-          ) : !hasProjects ? (
+          ) : !foldersLoaded ? null : !hasProjects ? (
             <div className="flex flex-1 items-center justify-center">
               <EmptyState
                 icon={Layers}
@@ -1193,8 +1143,6 @@ export function App() {
       <KeyboardShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
 
       <ShelfDialogs shelf={shelf} state={shelfDialog} onStateChange={setShelfDialog} />
-
-      <UpdateWatcher />
 
       <SettingsDialog
         open={settingsOpen}

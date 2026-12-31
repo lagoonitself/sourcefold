@@ -18,7 +18,6 @@ use std::time::Duration;
 use serde::Serialize;
 
 use crate::db::Database;
-use catalog::{Catalog, CatalogState};
 
 /// The indexer looks again at least this often, in case a file changed behind the app's back.
 const PASS_EVERY: Duration = Duration::from_secs(30);
@@ -74,7 +73,6 @@ struct Shared {
     running: bool,
     indexing: bool,
     error: Option<String>,
-    catalog_state: CatalogState,
     /// Searchable sources per project, from the last catalog.
     sources: HashMap<String, usize>,
 }
@@ -86,7 +84,6 @@ fn shared() -> &'static Mutex<Shared> {
             running: false,
             indexing: false,
             error: None,
-            catalog_state: CatalogState::Ready,
             sources: HashMap::new(),
         })
     })
@@ -120,7 +117,7 @@ pub fn run_pass(db: &Database) {
     lock(shared()).indexing = true;
 
     let outcome = catalog::build(db).map(|catalog| {
-        let stats = apply_catalog(store::global(), &catalog);
+        let stats = indexer::sync_catalog(store::global(), &catalog);
         (catalog, stats)
     });
 
@@ -128,22 +125,12 @@ pub fn run_pass(db: &Database) {
     state.indexing = false;
     match outcome {
         Ok((catalog, stats)) => {
-            state.catalog_state = catalog.state;
             state.sources = catalog.counts();
             state.error = if stats.failed > 0 { stats.first_error } else { None };
         }
         Err(message) => {
             state.error = Some(format!("Search couldn't list your sources: {}", message));
         }
-    }
-}
-
-/// Syncs the index files with a catalog. Index files are only touched when the catalog is
-/// complete; a catalog that says there is nothing to read leaves them alone.
-fn apply_catalog(store: &store::SearchStore, catalog: &Catalog) -> indexer::PassStats {
-    match catalog.state {
-        CatalogState::Ready => indexer::sync_catalog(store, catalog),
-        _ => indexer::PassStats::default(),
     }
 }
 
@@ -182,7 +169,7 @@ pub fn start(db: Database) {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SearchStatus {
-    /// "idle", "indexing", "paused", "needs_local_copy", "needs_web_update" or "error".
+    /// "idle", "indexing", "paused" or "error".
     pub state: &'static str,
     pub message: Option<String>,
     pub sources_total: i64,
@@ -199,31 +186,23 @@ pub fn status(
     model: Option<&str>,
 ) -> Result<SearchStatus, String> {
     let counts = store.counts(project_id, model.filter(|m| !m.is_empty()))?;
-    let (indexing, error, catalog_state, sources_total) = {
+    let (indexing, error, sources_total) = {
         let state = lock(shared());
         let total: usize = match project_id {
             Some(id) => state.sources.get(id).copied().unwrap_or(0),
             None => state.sources.values().sum(),
         };
-        (state.indexing, state.error.clone(), state.catalog_state, total as i64)
+        (state.indexing, state.error.clone(), total as i64)
     };
 
     let (state, message) = if is_paused(db) {
         ("paused", None)
+    } else if error.is_some() {
+        ("error", error)
+    } else if indexing {
+        ("indexing", None)
     } else {
-        match catalog_state {
-            CatalogState::NeedsLocalCopy => (
-                "needs_local_copy",
-                Some("Turn on Local copy in Settings to search inside sources.".to_string()),
-            ),
-            CatalogState::NeedsWebUpdate => (
-                "needs_web_update",
-                Some("Update the web app to search inside sources.".to_string()),
-            ),
-            _ if error.is_some() => ("error", error),
-            _ if indexing => ("indexing", None),
-            _ => ("idle", None),
-        }
+        ("idle", None)
     };
 
     Ok(SearchStatus {

@@ -62,14 +62,6 @@ export const SHORTCUT_COMMANDS: ReadonlyArray<ShortcutCommand> = [
     when: "global",
   },
   {
-    id: "app.save-to-drive",
-    title: "Save to Google Drive",
-    description: "Sync unsaved items to Google Drive",
-    group: "App",
-    combos: ["Mod+S"],
-    when: "global",
-  },
-  {
     id: "app.toggle-sidebar",
     title: "Show or hide the sidebar",
     description: "Make room for the source list, or bring the groups back",

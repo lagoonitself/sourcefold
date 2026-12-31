@@ -11,6 +11,11 @@ function compareNodes(a: XTreeNode, b: XTreeNode): number {
   return dateA.localeCompare(dateB);
 }
 
+function sameHandle(a: XTreeNode, b: XTreeNode): boolean {
+  const clean = (handle: string) => handle.replace(/^@/, "").toLowerCase();
+  return clean(a.handle) === clean(b.handle);
+}
+
 export function xThreadTitle(nodes: XTreeNode[]): string {
   if (nodes.length === 0) {
     return "Untitled X post";
@@ -122,12 +127,14 @@ export function renderXThreadMarkdown(nodes: XTreeNode[], title: string): string
     }
     visited.add(node.id);
     ordered.push({ node, depth });
-    const children = childrenMap.get(node.id);
-    if (children) {
-      for (const child of children) {
-        traverse(child, depth + 1);
-      }
+    // The author's own next post stays in the same column, after any replies to this one. Nesting
+    // it would put the 40th post of a thread 40 quotes deep.
+    const children = childrenMap.get(node.id) ?? [];
+    const next = children.find((child) => sameHandle(child, node));
+    for (const child of children) {
+      if (child !== next) traverse(child, depth + 1);
     }
+    if (next) traverse(next, depth);
   }
 
   for (const root of roots) {

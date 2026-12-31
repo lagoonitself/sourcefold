@@ -1,7 +1,5 @@
 # Sourcefold
 
-Start every session by reading `docs/dev/HANDOFF.md`. It has what we're building, the current state, what's blocking, and the next steps in order. Deployment accounts and IDs are in private memory, not the repo. When the user says "continue", do the first unchecked item under "Next steps" in `docs/dev/HANDOFF.md`.
+A personal, local-only research library: a desktop app (Tauri), a browser extension (Zen, Firefox, Chrome) and an MCP server for Claude. There is no account, no server, no cloud sync and no website. Do not add any of them back.
 
-Also follow `AGENTS.md` (rules for all coding agents) and, for UI work, `docs/dev/DESIGN.md`. The full spec is `docs/dev/SPEC.md`; the done-and-remaining checklist is `docs/dev/ROADMAP.md`.
-
-When you finish a step, update `docs/dev/HANDOFF.md` (tick it, note anything learned) and `docs/dev/ROADMAP.md`, then commit.
+Follow `AGENTS.md`, and `docs/dev/DESIGN.md` for UI work. Older notes in `docs/dev/` describe a former version with a website and sync; where they disagree with the code, the code is right.

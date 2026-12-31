@@ -30,42 +30,44 @@ export function NoteDialog({ open, onOpenChange, item, folderId, onSaved }: Note
   const [title, setTitle] = React.useState("");
   const [content, setContent] = React.useState("");
   const [isSaving, setIsSaving] = React.useState(false);
+  // A note's own text isn't in the list, so it loads first. Until it is here nothing can be typed
+  // or saved: saving the empty box would wipe the note.
+  const [textState, setTextState] = React.useState<"ready" | "loading" | "failed">("ready");
   const isMac = React.useMemo(() => isMacPlatform(), []);
 
   React.useEffect(() => {
     if (!open) return;
-    if (item) {
-      if (item.kind === "note") {
-        setTitle(item.title);
-        setContent(item.markdown || item.note || "");
-      } else {
-        setTitle(item.title);
-        setContent(item.note || "");
-      }
-
-      // In remote mode, note or markdown may not be present in item summaries
-      if (item.id && (!item.markdown || !item.note)) {
-        getItem(item.id)
-          .then((full) => {
-            if (full && full.id === item.id) {
-              if (full.title) setTitle(full.title);
-              if (full.kind === "note") {
-                setContent(full.markdown || full.note || "");
-              } else {
-                setContent(full.note || "");
-              }
-            }
-          })
-          .catch(() => {});
-      }
-    } else {
+    setTextState("ready");
+    if (!item) {
       setTitle("");
       setContent("");
+      return;
     }
+    setTitle(item.title);
+    if (item.kind !== "note") {
+      setContent(item.note || "");
+      return;
+    }
+    setContent("");
+    setTextState("loading");
+    let cancelled = false;
+    getItem(item.id)
+      .then((full) => {
+        if (cancelled) return;
+        setTitle(full.title);
+        setContent(full.markdown || full.note || "");
+        setTextState("ready");
+      })
+      .catch(() => {
+        if (!cancelled) setTextState("failed");
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [open, item]);
 
   const handleSave = async () => {
-    if (isSaving) return;
+    if (isSaving || textState !== "ready") return;
     setIsSaving(true);
     try {
       if (item) {
@@ -142,10 +144,16 @@ export function NoteDialog({ open, onOpenChange, item, folderId, onSaved }: Note
             <textarea
               value={content}
               onChange={(e) => setContent(e.target.value)}
-              placeholder="Write thoughts, quotes, or markdown highlights here..."
+              placeholder={
+                textState === "loading"
+                  ? "Loading the note…"
+                  : textState === "failed"
+                    ? "Couldn't load this note. Close this window and try again."
+                    : "Write thoughts, quotes, or markdown highlights here..."
+              }
               rows={10}
               autoFocus={Boolean(item && !isEditStandalone)}
-              disabled={isSaving}
+              disabled={isSaving || textState !== "ready"}
               className={cn(
                 "flex min-h-[140px] w-full resize-y rounded-[9px] border border-input bg-background p-3 text-[13.5px] text-foreground font-sans leading-relaxed",
                 "transition-[border-color,box-shadow] duration-150 ease-out placeholder:text-muted-foreground/80",
@@ -168,7 +176,12 @@ export function NoteDialog({ open, onOpenChange, item, folderId, onSaved }: Note
             >
               Cancel
             </Button>
-            <Button type="button" size="sm" onClick={handleSave} disabled={isSaving}>
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleSave}
+              disabled={isSaving || textState !== "ready"}
+            >
               {isSaving ? "Saving..." : "Save note"}
             </Button>
           </div>

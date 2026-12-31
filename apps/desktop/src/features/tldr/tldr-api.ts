@@ -1,9 +1,8 @@
 import type { ItemTldr, ItemTldrInput } from "@sourcefold/core";
-import { isTauri, shouldUseTauri } from "@/lib/api";
-import { isRemoteConfigured, remoteFetch } from "@/lib/remote-client";
+import { isTauri } from "@/lib/api";
 
 // TL;DRs (docs/dev/PLAN-tldr.md). Storage follows the app's mode: offline the SQLite table
-// (Rust `list_tldrs`/`put_tldr`/`delete_tldr`), signed in `/api/tldrs` in the local API. The model
+// (Rust `list_tldrs`/`put_tldr`/`delete_tldr`). The model
 // is always called from Rust (`ai_*`, `chatgpt_*`), which keeps the keys and tokens.
 
 export type AiProviderId = "chatgpt" | "openrouter" | "opencode";
@@ -92,36 +91,18 @@ async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Prom
 export async function listTldrs(
   scope: { folderId: string } | { projectId: string },
 ): Promise<ItemTldr[]> {
-  if (shouldUseTauri()) {
-    return await tauriInvoke<ItemTldr[]>("list_tldrs", {
-      folderId: "folderId" in scope ? scope.folderId : undefined,
-      projectId: "projectId" in scope ? scope.projectId : undefined,
-    });
-  }
-  if (!isRemoteConfigured()) return [];
-  const query =
-    "folderId" in scope
-      ? `folder=${encodeURIComponent(scope.folderId)}`
-      : `project=${encodeURIComponent(scope.projectId)}`;
-  return await remoteFetch<ItemTldr[]>(`/api/tldrs?${query}`);
-}
-
-export async function putTldr(itemId: string, input: ItemTldrInput): Promise<ItemTldr> {
-  if (shouldUseTauri()) {
-    return await tauriInvoke<ItemTldr>("put_tldr", { itemId, input });
-  }
-  return await remoteFetch<ItemTldr>(`/api/tldrs/${encodeURIComponent(itemId)}`, {
-    method: "PUT",
-    body: JSON.stringify(input),
+  return await tauriInvoke<ItemTldr[]>("list_tldrs", {
+    folderId: "folderId" in scope ? scope.folderId : undefined,
+    projectId: "projectId" in scope ? scope.projectId : undefined,
   });
 }
 
+export async function putTldr(itemId: string, input: ItemTldrInput): Promise<ItemTldr> {
+  return await tauriInvoke<ItemTldr>("put_tldr", { itemId, input });
+}
+
 export async function deleteTldr(itemId: string): Promise<void> {
-  if (shouldUseTauri()) {
-    await tauriInvoke<null>("delete_tldr", { itemId });
-    return;
-  }
-  await remoteFetch<unknown>(`/api/tldrs/${encodeURIComponent(itemId)}`, { method: "DELETE" });
+  await tauriInvoke<null>("delete_tldr", { itemId });
 }
 
 // ----------------- The model -----------------

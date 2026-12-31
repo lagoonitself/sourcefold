@@ -211,7 +211,7 @@ describe("fetchRedditCapture", () => {
     await expect(fetchRedditCapture(THREAD_URL, { fetch: fetcher })).rejects.toMatchObject({
       code: "blocked",
       message:
-        "Reddit blocked this request. Save Reddit threads with the desktop app or the Sourcefold extension.",
+        "Reddit blocked this request. Open the post in your browser and save it with the Sourcefold extension.",
     });
   });
 

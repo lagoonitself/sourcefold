@@ -4,23 +4,16 @@ import { appDataDir } from "./config";
 import { createDesktopBridge } from "./desktop-bridge";
 import { createServer, VERSION } from "./index";
 import { ADD_JOBS_FILE, fileJobStore } from "./tools/add-jobs";
-import { createLocalFetch } from "./local-api";
 import { createWebApi } from "./web-api";
 
 process.on("unhandledRejection", (err) => {
   console.error("[sourcefold] unhandled rejection:", err);
 });
 
-// The bundle's entry point: Claude Desktop runs `node server/index.js`, built from this file.
-// Add jobs are kept on disk so they carry on after Claude Desktop restarts the server.
-const desktop = createDesktopBridge();
+// The bundle's entry point: Claude runs `node server/index.mjs`, built from this file.
+// Add jobs are kept on disk so they carry on after Claude restarts the server.
 const server = createServer(
-  {
-    api: createWebApi({
-      localFetch: createLocalFetch({ onChanged: () => void desktop.changed() }),
-    }),
-    desktop,
-  },
+  { api: createWebApi(), desktop: createDesktopBridge() },
   { jobStore: fileJobStore(join(appDataDir(), ADD_JOBS_FILE)) },
 );
 server

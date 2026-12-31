@@ -34,7 +34,7 @@ pub(crate) fn data_dir() -> PathBuf {
             return p.clone();
         }
     }
-    crate::session::app_data_dir()
+    crate::paths::app_data_dir()
 }
 
 pub(crate) fn read_json<T: for<'de> Deserialize<'de>>(name: &str) -> Option<T> {

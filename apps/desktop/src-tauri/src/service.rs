@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use scraper::{Html, Selector};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::db::Database;
+use crate::db::{Database, ItemFileKey, ItemFileUpdate};
 use crate::models::{
     AddXPostRequest, Card, CardInput, CardPatch, CheckUrlResult, Folder, Highlight, HighlightInput,
     Item, ItemResearchPatch, MergeResult, OutlineSection, OutlineSectionInput, RecentXItem,
@@ -21,10 +21,6 @@ use crate::models::{
 // Compiled Regexes (LazyLock)
 // -----------------------------------------------------------------------------
 
-static REF_ID_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"ref-(\d+)").expect("invalid REF_ID_RE regex"));
-static DIGITS_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\d+").expect("invalid DIGITS_RE regex"));
 static CITATION_RUN_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[\^\d+\](?:\s*\[\^\d+\])*").expect("invalid CITATION_RUN_RE regex"));
 static CITATION_ITEM_RE: LazyLock<Regex> =
@@ -320,6 +316,26 @@ pub enum CapturePayload {
         #[serde(default)]
         html: Option<String>,
     },
+}
+
+impl CapturePayload {
+    /// The group the capture goes into.
+    pub fn folder_id(&self) -> &str {
+        match self {
+            Self::Substack { folder_id, .. }
+            | Self::SubstackUnavailable { folder_id, .. }
+            | Self::Wikipedia { folder_id, .. }
+            | Self::YouTube { folder_id, .. }
+            | Self::Web { folder_id, .. }
+            | Self::Reddit { folder_id, .. }
+            | Self::Pdf { folder_id, .. }
+            | Self::HackerNews { folder_id, .. }
+            | Self::Bluesky { folder_id, .. }
+            | Self::SourceUnavailable { folder_id, .. }
+            | Self::X { folder_id, .. }
+            | Self::Grokipedia { folder_id, .. } => folder_id,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -917,12 +933,14 @@ pub fn resolve_storage_dir(db: &Database) -> PathBuf {
     }
     #[cfg(test)]
     {
-        std::env::temp_dir().join(format!("sourcefold-test-{}", std::process::id()))
+        // One folder per test (each runs on its own thread), or one test's cleanup takes away the
+        // folder another is writing to.
+        std::env::temp_dir()
+            .join(format!("sourcefold-test-{}", std::process::id()))
+            .join(format!("{:?}", std::thread::current().id()))
     }
     #[cfg(not(test))]
-    dirs::document_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("Sourcefold")
+    crate::paths::default_storage_dir()
 }
 
 pub fn resolve_folder_path(db: &Database, folder_id: &str) -> (PathBuf, String) {
@@ -959,6 +977,25 @@ pub fn resolve_folder_path(db: &Database, folder_id: &str) -> (PathBuf, String) 
     (rel_path, display_str)
 }
 
+/// The extension of the file a source is kept in: images keep their own, everything else is text.
+fn item_file_ext(kind: &str, storage_path: Option<&str>) -> String {
+    if kind != "image" {
+        return "md".to_string();
+    }
+    storage_path
+        .and_then(|p| Path::new(p).extension().and_then(|e| e.to_str()))
+        .unwrap_or("png")
+        .to_ascii_lowercase()
+}
+
+fn numbered_filename(base_name: &str, ext: &str, index: usize) -> String {
+    if index == 0 {
+        format!("{}.{}", base_name, ext)
+    } else {
+        format!("{} ({}).{}", base_name, index + 1, ext)
+    }
+}
+
 pub fn resolve_item_filename(
     db: &Database,
     folder_id: &str,
@@ -970,46 +1007,45 @@ pub fn resolve_item_filename(
     let base_name = safe_name(title);
     let clean_ext = ext.trim_start_matches('.').to_ascii_lowercase();
 
-    let mut candidates: Vec<(String, String)> = Vec::new();
-    let mut found_self = false;
+    // Sources of the group that want the same name, oldest first: the first keeps it, the others
+    // are numbered.
+    let mut candidates: Vec<(String, String)> = db
+        .get_item_file_keys(folder_id)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|key| {
+            safe_name(&key.title).eq_ignore_ascii_case(&base_name)
+                && item_file_ext(&key.kind, key.storage_path.as_deref()) == clean_ext
+        })
+        .map(|key| (key.created_at, key.id))
+        .collect();
+    if !candidates.iter().any(|(_, id)| id == item_id) {
+        candidates.push((created_at.to_string(), item_id.to_string()));
+    }
+    candidates.sort();
 
-    for it in db.get_items(folder_id) {
-        if it.deleted_at.is_some() {
-            continue;
-        }
-        let it_base = safe_name(&it.title);
-        if !it_base.eq_ignore_ascii_case(&base_name) {
-            continue;
-        }
-        let it_ext = if it.kind == "image" {
-            it.storage_path
-                .as_deref()
-                .and_then(|p| Path::new(p).extension().and_then(|e| e.to_str()))
-                .unwrap_or("png")
-                .to_ascii_lowercase()
-        } else {
-            "md".to_string()
-        };
-        if it_ext.eq_ignore_ascii_case(&clean_ext) {
-            if it.id == item_id {
-                found_self = true;
-            }
-            candidates.push((it.id.clone(), it.created_at.clone()));
+    let index = candidates.iter().position(|(_, id)| id == item_id).unwrap_or(0);
+    numbered_filename(&base_name, &clean_ext, index)
+}
+
+/// `resolve_item_filename` for every source of a group at once, by item id.
+fn resolve_group_filenames(keys: &[ItemFileKey]) -> HashMap<&str, String> {
+    let mut same_name: HashMap<(String, String), Vec<(&ItemFileKey, String)>> = HashMap::new();
+    for key in keys {
+        let base = safe_name(&key.title);
+        let ext = item_file_ext(&key.kind, key.storage_path.as_deref());
+        same_name.entry((base.to_ascii_lowercase(), ext)).or_default().push((key, base));
+    }
+    let mut names = HashMap::with_capacity(keys.len());
+    for ((_, ext), mut list) in same_name {
+        list.sort_by(|(a, _), (b, _)| {
+            a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id))
+        });
+        for (index, (key, base)) in list.into_iter().enumerate() {
+            names.insert(key.id.as_str(), numbered_filename(&base, &ext, index));
         }
     }
-
-    if !found_self {
-        candidates.push((item_id.to_string(), created_at.to_string()));
-    }
-
-    candidates.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-
-    let index = candidates.iter().position(|c| c.0 == item_id).unwrap_or(0);
-    if index == 0 {
-        format!("{}.{}", base_name, clean_ext)
-    } else {
-        format!("{} ({}).{}", base_name, index + 1, clean_ext)
-    }
+    names
 }
 
 pub fn write_item_file_to_disk(
@@ -1961,131 +1997,6 @@ fn fetch_url_html(url: &str) -> Result<String, String> {
         .map_err(|e| format!("Failed to decode response: {}", e))
 }
 
-fn convert_node_to_markdown(node: scraper::ElementRef) -> String {
-    let mut out = String::new();
-
-    for child in node.children() {
-        if let Some(text) = child.value().as_text() {
-            out.push_str(text);
-        } else if let Some(elem) = scraper::ElementRef::wrap(child) {
-            let tag = elem.value().name();
-            let classes: Vec<&str> = elem
-                .value()
-                .attr("class")
-                .unwrap_or("")
-                .split_whitespace()
-                .collect();
-            let id = elem.value().attr("id").unwrap_or("");
-
-            if tag == "nav" || classes.contains(&"toc") || id == "toc" {
-                continue;
-            }
-
-            match tag {
-                "p" => {
-                    let inner = convert_node_to_markdown(elem);
-                    let trimmed = inner.trim();
-                    if !trimmed.is_empty() {
-                        out.push_str("\n\n");
-                        out.push_str(trimmed);
-                        out.push_str("\n\n");
-                    }
-                }
-                "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
-                    let level = match tag {
-                        "h1" => "##",
-                        "h2" => "##",
-                        "h3" => "###",
-                        "h4" => "####",
-                        "h5" => "#####",
-                        _ => "######",
-                    };
-                    let inner = convert_node_to_markdown(elem);
-                    let trimmed = inner.trim();
-                    if !trimmed.is_empty() {
-                        out.push_str("\n\n");
-                        out.push_str(level);
-                        out.push(' ');
-                        out.push_str(trimmed);
-                        out.push_str("\n\n");
-                    }
-                }
-                "ul" => {
-                    out.push_str("\n\n");
-                    for li in elem.children().filter_map(scraper::ElementRef::wrap) {
-                        if li.value().name() == "li" {
-                            let inner = convert_node_to_markdown(li);
-                            out.push_str("- ");
-                            out.push_str(inner.trim());
-                            out.push('\n');
-                        }
-                    }
-                    out.push('\n');
-                }
-                "ol" => {
-                    out.push_str("\n\n");
-                    let mut i = 1;
-                    for li in elem.children().filter_map(scraper::ElementRef::wrap) {
-                        if li.value().name() == "li" {
-                            let inner = convert_node_to_markdown(li);
-                            out.push_str(&format!("{}. {}\n", i, inner.trim()));
-                            i += 1;
-                        }
-                    }
-                    out.push('\n');
-                }
-                "strong" | "b" => {
-                    let inner = convert_node_to_markdown(elem);
-                    let trimmed = inner.trim();
-                    if !trimmed.is_empty() {
-                        out.push_str("**");
-                        out.push_str(trimmed);
-                        out.push_str("**");
-                    }
-                }
-                "em" | "i" => {
-                    let inner = convert_node_to_markdown(elem);
-                    let trimmed = inner.trim();
-                    if !trimmed.is_empty() {
-                        out.push('*');
-                        out.push_str(trimmed);
-                        out.push('*');
-                    }
-                }
-                "code" => {
-                    let inner = convert_node_to_markdown(elem);
-                    out.push('`');
-                    out.push_str(&inner);
-                    out.push('`');
-                }
-                "a" => {
-                    let href = elem.value().attr("href").unwrap_or("");
-                    if href.starts_with("#ref-") {
-                        if let Some(caps) = REF_ID_RE.captures(href) {
-                            out.push_str(&format!("[^{}]", &caps[1]));
-                        } else {
-                            out.push_str(&convert_node_to_markdown(elem));
-                        }
-                    } else {
-                        let inner = convert_node_to_markdown(elem);
-                        let trimmed = inner.trim();
-                        if !href.is_empty() && !trimmed.is_empty() {
-                            out.push_str(&format!("[{}]({})", trimmed, href));
-                        } else {
-                            out.push_str(trimmed);
-                        }
-                    }
-                }
-                _ => {
-                    out.push_str(&convert_node_to_markdown(elem));
-                }
-            }
-        }
-    }
-
-    out
-}
-
 pub fn parse_grokipedia_html(html: &str, raw_url: &str) -> Result<GrokipediaArticle, String> {
     let document = Html::parse_document(html);
 
@@ -2166,51 +2077,20 @@ pub fn parse_grokipedia_html(html: &str, raw_url: &str) -> Result<GrokipediaArti
     }
 
     if let Some(content_node) = main_content {
-        let ref_ol_selector = Selector::parse("#references ol, .references ol, ol.references").unwrap();
-        if let Some(ol) = content_node.select(&ref_ol_selector).next() {
-            let li_selector = Selector::parse("li").unwrap();
-            let mut fallback_num = 1;
-            for li in ol.select(&li_selector) {
-                let id = li.value().attr("id").unwrap_or("");
-                let num = if let Some(caps) = DIGITS_RE.captures(id) {
-                    caps[0].parse::<usize>().unwrap_or(fallback_num)
-                } else {
-                    fallback_num
-                };
-                fallback_num = num + 1;
-
-                let a_selector = Selector::parse("a").unwrap();
-                let link = li.select(&a_selector).next();
-                let url = link.and_then(|a| a.value().attr("href")).unwrap_or("").trim().to_string();
-                let ref_title = link
-                    .map(|a| a.text().collect::<Vec<_>>().join(" "))
-                    .unwrap_or_default()
-                    .trim()
-                    .to_string();
-
-                let domain = reqwest::Url::parse(&url)
-                    .ok()
-                    .and_then(|u| u.host_str().map(|h| h.strip_prefix("www.").unwrap_or(h).to_string()))
-                    .unwrap_or_default();
-
-                if !url.is_empty() {
-                    references.push(GrokReference {
-                        number: num,
-                        title: ref_title,
-                        url,
-                        domain,
-                    });
-                }
-            }
-        }
-
-        body_markdown = convert_node_to_markdown(content_node);
+        references = crate::grokipedia_html::references(content_node);
+        body_markdown = crate::grokipedia_html::convert(content_node);
     }
 
-    if let Some(pos) = body_markdown.find("## References") {
-        body_markdown.truncate(pos);
+    if !references.is_empty() {
+        // A number without a source under the article would show as plain "[^12]".
+        let known: HashSet<usize> = references.iter().map(|r| r.number).collect();
+        body_markdown = CITATION_ITEM_RE
+            .replace_all(&body_markdown, |caps: &regex::Captures| match caps[1].parse() {
+                Ok(number) if known.contains(&number) => caps[0].to_string(),
+                _ => String::new(),
+            })
+            .into_owned();
     }
-
     let deduped = dedupe_citation_runs(&body_markdown);
     let trimmed_body = deduped.trim().to_string();
 
@@ -2612,6 +2492,7 @@ pub fn render_x_thread_body(nodes: &[XTreeNode]) -> String {
     let mut visited: std::collections::HashSet<usize> = std::collections::HashSet::new();
 
     fn traverse(
+        nodes: &[XTreeNode],
         idx: usize,
         depth: usize,
         children_map: &std::collections::HashMap<usize, Vec<usize>>,
@@ -2623,22 +2504,28 @@ pub fn render_x_thread_body(nodes: &[XTreeNode]) -> String {
         }
         visited.insert(idx);
         ordered.push((idx, depth));
-        if let Some(children) = children_map.get(&idx) {
-            for &child in children {
-                traverse(child, depth + 1, children_map, visited, ordered);
-            }
+        // The author's own next post stays in the same column, after any replies to this one.
+        // Nesting it would put the 40th post of a thread 40 quotes deep.
+        let children = children_map.get(&idx).map(Vec::as_slice).unwrap_or_default();
+        let handle = |i: usize| nodes[i].handle.trim_start_matches('@').to_lowercase();
+        let next = children.iter().copied().find(|&child| handle(child) == handle(idx));
+        for &child in children.iter().filter(|&&child| Some(child) != next) {
+            traverse(nodes, child, depth + 1, children_map, visited, ordered);
+        }
+        if let Some(next) = next {
+            traverse(nodes, next, depth, children_map, visited, ordered);
         }
     }
 
     for root in roots {
-        traverse(root, 0, &children_map, &mut visited, &mut ordered);
+        traverse(nodes, root, 0, &children_map, &mut visited, &mut ordered);
     }
 
     if visited.len() < nodes.len() {
         let mut unvisited: Vec<usize> = (0..nodes.len()).filter(|i| !visited.contains(i)).collect();
         unvisited.sort_by(compare_nodes);
         for orphan in unvisited {
-            traverse(orphan, 0, &children_map, &mut visited, &mut ordered);
+            traverse(nodes, orphan, 0, &children_map, &mut visited, &mut ordered);
         }
     }
 
@@ -2783,6 +2670,16 @@ pub fn save_substack(
     folder_id: &str,
     capture: SubstackCapture,
 ) -> Result<Item, ServiceError> {
+    save_substack_with(db, folder_id, capture, false)
+}
+
+/// `allow_elsewhere` also saves a link another group of the project already has.
+fn save_substack_with(
+    db: &Database,
+    folder_id: &str,
+    capture: SubstackCapture,
+    allow_elsewhere: bool,
+) -> Result<Item, ServiceError> {
     let canonical = canonicalize_url(&capture.url).unwrap_or_else(|_| capture.url.clone());
 
     let check = db.check_url(&canonical, folder_id);
@@ -2794,7 +2691,7 @@ pub fn save_substack(
             check.folder_name,
         ));
     }
-    if let Some(elsewhere) = check.elsewhere {
+    if let Some(elsewhere) = check.elsewhere.filter(|_| !allow_elsewhere) {
         return Err(ServiceError::duplicate(
             format!("Already saved in {}.", elsewhere.folder_path),
             Some(elsewhere.item_id),
@@ -2901,6 +2798,16 @@ pub fn save_wikipedia(
     folder_id: &str,
     capture: WikipediaCapture,
 ) -> Result<Item, ServiceError> {
+    save_wikipedia_with(db, folder_id, capture, false)
+}
+
+/// `allow_elsewhere` also saves a link another group of the project already has.
+fn save_wikipedia_with(
+    db: &Database,
+    folder_id: &str,
+    capture: WikipediaCapture,
+    allow_elsewhere: bool,
+) -> Result<Item, ServiceError> {
     let title = capture.title.trim().to_string();
     if title.is_empty() {
         return Err(ServiceError::bad_request("A title is required"));
@@ -2923,7 +2830,7 @@ pub fn save_wikipedia(
             check.folder_name,
         ));
     }
-    if let Some(elsewhere) = check.elsewhere {
+    if let Some(elsewhere) = check.elsewhere.filter(|_| !allow_elsewhere) {
         return Err(ServiceError::duplicate(
             format!("Already saved in {}.", elsewhere.folder_path),
             Some(elsewhere.item_id),
@@ -3024,6 +2931,17 @@ pub fn save_source(
     kind: &str,
     capture: SourceCapture,
 ) -> Result<Item, ServiceError> {
+    save_source_with(db, folder_id, kind, capture, false)
+}
+
+/// `allow_elsewhere` also saves a link another group of the project already has.
+fn save_source_with(
+    db: &Database,
+    folder_id: &str,
+    kind: &str,
+    capture: SourceCapture,
+    allow_elsewhere: bool,
+) -> Result<Item, ServiceError> {
     if !is_source_capture_kind(kind) {
         return Err(ServiceError::bad_request(format!(
             "Unknown source kind \"{}\"",
@@ -3050,7 +2968,7 @@ pub fn save_source(
             check.folder_name,
         ));
     }
-    if let Some(elsewhere) = check.elsewhere {
+    if let Some(elsewhere) = check.elsewhere.filter(|_| !allow_elsewhere) {
         return Err(ServiceError::duplicate(
             format!("Already saved in {}.", elsewhere.folder_path),
             Some(elsewhere.item_id),
@@ -3430,6 +3348,55 @@ pub fn save_generic_item(
     Ok(item)
 }
 
+/// Saves whatever was captured, by kind. `allow_elsewhere` also saves a link another group of the
+/// project already has.
+pub fn save_capture(
+    db: &Database,
+    payload: CapturePayload,
+    allow_elsewhere: bool,
+) -> Result<Item, ServiceError> {
+    match payload {
+        CapturePayload::Substack { folder_id, capture } => {
+            save_substack_with(db, &folder_id, capture, allow_elsewhere)
+        }
+        CapturePayload::SubstackUnavailable { folder_id, url, title } => {
+            save_substack_unavailable(db, &folder_id, &url, &title)
+        }
+        CapturePayload::Wikipedia { folder_id, capture } => {
+            save_wikipedia_with(db, &folder_id, capture, allow_elsewhere)
+        }
+        CapturePayload::YouTube { folder_id, capture } => {
+            save_source_with(db, &folder_id, "youtube", capture, allow_elsewhere)
+        }
+        CapturePayload::Web { folder_id, capture } => {
+            save_source_with(db, &folder_id, "web", capture, allow_elsewhere)
+        }
+        CapturePayload::Reddit { folder_id, capture } => {
+            save_source_with(db, &folder_id, "reddit", capture, allow_elsewhere)
+        }
+        CapturePayload::Pdf { folder_id, capture } => {
+            save_source_with(db, &folder_id, "pdf", capture, allow_elsewhere)
+        }
+        CapturePayload::HackerNews { folder_id, capture } => {
+            save_source_with(db, &folder_id, "hackernews", capture, allow_elsewhere)
+        }
+        CapturePayload::Bluesky { folder_id, capture } => {
+            save_source_with(db, &folder_id, "bluesky", capture, allow_elsewhere)
+        }
+        CapturePayload::SourceUnavailable {
+            folder_id,
+            source,
+            url,
+            title,
+            reason,
+        } => save_source_unavailable(db, &folder_id, &source, &url, &title, &reason),
+        CapturePayload::X { folder_id, posts } => save_x_thread(db, &folder_id, posts),
+        CapturePayload::Grokipedia { folder_id, url, html } => {
+            save_grokipedia(db, &url, &folder_id, html.as_deref())
+        }
+    }
+}
+
 pub fn create_note(
     db: &Database,
     folder_id: &str,
@@ -3653,7 +3620,9 @@ pub fn create_folder(
 }
 
 pub fn list_items(db: &Database, folder_id: &str) -> Result<Vec<Item>, ServiceError> {
-    Ok(db.get_items(folder_id))
+    db.get_item_summaries(folder_id).map_err(|e| {
+        ServiceError::internal(format!("Database error: {}", e), "db_error")
+    })
 }
 
 pub fn search_items(
@@ -3662,6 +3631,22 @@ pub fn search_items(
     project_id: Option<&str>,
 ) -> Result<Vec<Item>, ServiceError> {
     db.search_items(query, project_id)
+        .map_err(|e| ServiceError::internal(format!("Database error: {}", e), "db_error"))
+}
+
+/// Title matches for what is typed in the search box, read the way passage search reads it: every
+/// word or "exact phrase" has to be in the title and no `-word` may be.
+pub fn search_titles(
+    db: &Database,
+    query: &str,
+    project_id: Option<&str>,
+    limit: u32,
+) -> Result<Vec<Item>, ServiceError> {
+    let terms = crate::search::query::parse_query(query);
+    let texts = |negative: bool| -> Vec<&str> {
+        terms.iter().filter(|t| t.negative == negative).map(|t| t.text.as_str()).collect()
+    };
+    db.search_titles(&texts(false), &texts(true), project_id, limit.min(200) as usize)
         .map_err(|e| ServiceError::internal(format!("Database error: {}", e), "db_error"))
 }
 
@@ -3739,8 +3724,9 @@ pub fn rewrite_item_file(db: &Database, item_id: &str) {
         Ok(i) => i,
         Err(_) => return,
     };
-    let _ = db.touch_item(item_id);
-    if item.kind == "image" {
+    // Writing the text moves updated_at too; a source without text only gets that.
+    if item.kind == "image" || item.markdown.is_none() {
+        let _ = db.touch_item(item_id);
         return;
     }
     if let Some(existing_md) = &item.markdown {
@@ -4056,42 +4042,78 @@ pub fn delete_item(db: &Database, id: &str) -> Result<(), ServiceError> {
     Ok(())
 }
 
-fn sync_folder_items_paths(db: &Database, folder_id: &str) -> Result<(), ServiceError> {
-    let (rel_dir, display_str) = resolve_folder_path(db, folder_id);
-    let folder_opt = if display_str.is_empty() { None } else { Some(display_str) };
-
-    for it in db.get_items(folder_id) {
-        if it.deleted_at.is_some() {
-            continue;
+/// `id` and every live group below it, parents first.
+fn group_and_descendants(db: &Database, id: &str) -> Vec<String> {
+    let mut children: HashMap<String, Vec<String>> = HashMap::new();
+    for folder in db.get_folders(false) {
+        if let Some(parent) = folder.parent_id {
+            children.entry(parent).or_default().push(folder.id);
         }
-        let ext = if it.kind == "image" {
-            it.storage_path
-                .as_deref()
-                .and_then(|p| Path::new(p).extension().and_then(|e| e.to_str()))
-                .unwrap_or("png")
-        } else {
-            "md"
-        };
-        let filename = resolve_item_filename(db, folder_id, &it.id, &it.title, ext, &it.created_at);
-        let rel = rel_dir.join(&filename).to_string_lossy().replace('\\', "/");
-        let _ = db.update_item_storage_path(&it.id, &rel);
+    }
+    let mut found = vec![id.to_string()];
+    let mut seen: HashSet<String> = found.iter().cloned().collect();
+    let mut at = 0;
+    while at < found.len() {
+        for child in children.remove(&found[at]).unwrap_or_default() {
+            if seen.insert(child.clone()) {
+                found.push(child);
+            }
+        }
+        at += 1;
+    }
+    found
+}
 
-        if it.kind != "image" {
-            if let Some(md) = &it.markdown {
-                let (body, _) = extract_body_and_note(md);
-                let fields = item_file_fields(&it, it.title.clone(), folder_opt.clone());
-                let updated = build_item_file_with_highlights(&it.kind, &fields, &body, it.note.as_deref(), &item_highlights(db, &it.id));
-                let _ = db.update_item_content(&it.id, None, &updated);
+/// How many sources are rewritten in one transaction when a group is renamed or moved.
+const SYNC_BATCH: usize = 64;
+
+/// The new path and text (its `folder:` line) of a source whose group was renamed or moved.
+fn synced_item_file(
+    db: &Database,
+    id: &str,
+    storage_path: String,
+    folder: Option<&String>,
+) -> Option<ItemFileUpdate> {
+    let it = db.get_item(id).ok()?;
+    let markdown = it.markdown.as_deref().filter(|_| it.kind != "image").map(|md| {
+        let (body, _) = extract_body_and_note(md);
+        let fields = item_file_fields(&it, it.title.clone(), folder.cloned());
+        build_item_file_with_highlights(
+            &it.kind,
+            &fields,
+            &body,
+            it.note.as_deref(),
+            &item_highlights(db, id),
+        )
+    });
+    Some(ItemFileUpdate { id: it.id, seen_updated_at: it.updated_at, storage_path, markdown })
+}
+
+fn sync_folder_items_paths(db: &Database, folder_id: &str) -> Result<(), ServiceError> {
+    let db_error =
+        |e: rusqlite::Error| ServiceError::internal(format!("Database error: {}", e), "db_error");
+    for group_id in group_and_descendants(db, folder_id) {
+        let (rel_dir, display_str) = resolve_folder_path(db, &group_id);
+        let folder = if display_str.is_empty() { None } else { Some(display_str) };
+        let keys = db.get_item_file_keys(&group_id).map_err(db_error)?;
+        let names = resolve_group_filenames(&keys);
+
+        for batch in keys.chunks(SYNC_BATCH) {
+            let update_for = |id: &str| {
+                let name = names.get(id)?;
+                let rel = rel_dir.join(name).to_string_lossy().replace('\\', "/");
+                synced_item_file(db, id, rel, folder.as_ref())
+            };
+            let updates: Vec<ItemFileUpdate> =
+                batch.iter().filter_map(|key| update_for(&key.id)).collect();
+            // A source that was edited meanwhile is worked out again from its new text.
+            for id in db.update_item_files(&updates).map_err(db_error)? {
+                if let Some(update) = update_for(&id) {
+                    db.update_item_files(&[update]).map_err(db_error)?;
+                }
             }
         }
     }
-
-    for sub in db.get_folders(false) {
-        if sub.parent_id.as_deref() == Some(folder_id) {
-            sync_folder_items_paths(db, &sub.id)?;
-        }
-    }
-
     Ok(())
 }
 
@@ -4163,19 +4185,7 @@ pub fn move_folder(
 pub fn delete_folder(db: &Database, id: &str) -> Result<(), ServiceError> {
     let storage_root = resolve_storage_dir(db);
 
-    // Collect all descendant folder IDs (including `id`)
-    let mut descendant_folder_ids = vec![id.to_string()];
-    let all_folders = db.get_folders(false);
-    let mut idx = 0;
-    while idx < descendant_folder_ids.len() {
-        let cur = descendant_folder_ids[idx].clone();
-        for f in &all_folders {
-            if f.parent_id.as_deref() == Some(&cur) && !descendant_folder_ids.contains(&f.id) {
-                descendant_folder_ids.push(f.id.clone());
-            }
-        }
-        idx += 1;
-    }
+    let descendant_folder_ids = group_and_descendants(db, id);
 
     // Collect all item storage paths and folder directories before DB delete
     let mut items_to_delete = Vec::new();
@@ -4185,11 +4195,7 @@ pub fn delete_folder(db: &Database, id: &str) -> Result<(), ServiceError> {
         let (rel_dir, _) = resolve_folder_path(db, fid);
         let full_dir = storage_root.join(rel_dir);
         folder_dirs.push(full_dir);
-        for it in db.get_items(fid) {
-            if it.deleted_at.is_none() {
-                items_to_delete.push(it);
-            }
-        }
+        items_to_delete.extend(db.get_item_file_keys(fid).unwrap_or_default());
     }
 
     // 1. Database delete FIRST
@@ -4907,7 +4913,7 @@ mod tests {
     }
 
     #[test]
-    fn test_x_thread_nested_blockquotes() {
+    fn an_authors_thread_stays_in_one_column_and_replies_are_quoted() {
         let nodes: Vec<XTreeNode> = vec![
             XTreeNode {
                 id: "1".to_string(),
@@ -4933,13 +4939,27 @@ mod tests {
                 text: "Second tweet replying to first".to_string(),
                 media: Vec::new(),
             },
+            XTreeNode {
+                id: "3".to_string(),
+                parent_id: Some("1".to_string()),
+                position: 2,
+                post_url: "https://x.com/bob/status/3".to_string(),
+                author_name: "Bob".to_string(),
+                handle: "bob".to_string(),
+                author_url: "https://x.com/bob".to_string(),
+                posted_at: None,
+                text: "Bob's reply".to_string(),
+                media: Vec::new(),
+            },
         ];
 
         let body = render_x_thread_body(&nodes);
-        assert!(body.contains("**Alice** (@alice) · 2026-10-01 · [link](https://x.com/alice/status/1)"));
-        assert!(body.contains("> **Alice** (@alice) · 2026-10-01 · [link](https://x.com/alice/status/2)"));
-        assert!(body.contains("> Second tweet replying to first"));
-        assert!(!body.contains("### Post 1 by"));
+        assert_eq!(
+            body,
+            "**Alice** (@alice) · 2026-10-01 · [link](https://x.com/alice/status/1)\n\nFirst tweet in thread\n\n\
+             > **Bob** (@bob) · [link](https://x.com/bob/status/3)\n>\n> Bob's reply\n\n\
+             **Alice** (@alice) · 2026-10-01 · [link](https://x.com/alice/status/2)\n\nSecond tweet replying to first\n"
+        );
     }
 
     #[test]
@@ -6509,6 +6529,53 @@ Cited: [sae.org](https://www.sae.org/paper) · Note: Check the date";
     }
 
 
+
+    #[test]
+    fn title_search_stays_in_the_open_project_and_reads_titles_only() {
+        let db = Database::open_in_memory().unwrap();
+        let mut projects = Vec::new();
+        for name in ["Cars", "Trains"] {
+            let project = db.create_folder(name, None).unwrap();
+            let group = db.create_folder("G", Some(&project.id)).unwrap();
+            let sub = db.create_folder("Sub", Some(&group.id)).unwrap();
+            for title in ["Turbo engines", "Engine oil 100%"] {
+                save_generic_item(&db, &sub.id, "web", title, None, None, Some("turbo text"), None, None, None)
+                    .unwrap();
+            }
+            projects.push(project.id);
+        }
+        let titles = |query: &str, project: Option<&str>| -> Vec<String> {
+            let found = search_titles(&db, query, project, 10).unwrap();
+            assert!(found.iter().all(|i| i.markdown.is_none()));
+            found.into_iter().map(|i| i.title).collect()
+        };
+        assert_eq!(titles("turbo", None).len(), 2);
+        assert_eq!(titles("turbo", Some(&projects[0])), ["Turbo engines"]);
+        assert_eq!(titles("engine -turbo", Some(&projects[1])), ["Engine oil 100%"]);
+        assert_eq!(titles("text", None), Vec::<String>::new());
+        assert_eq!(search_titles(&db, "engine", None, 3).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn group_file_names_match_the_ones_worked_out_one_by_one() {
+        let db = Database::open_in_memory().unwrap();
+        let project = db.create_folder("P", None).unwrap();
+        let group = db.create_folder("G", Some(&project.id)).unwrap();
+        for title in ["Same", "same", "Same", "Other: one", "Same"] {
+            save_generic_item(&db, &group.id, "web", title, None, None, Some("x"), None, None, None).unwrap();
+        }
+        let keys = db.get_item_file_keys(&group.id).unwrap();
+        let names = resolve_group_filenames(&keys);
+        assert_eq!(names.len(), 5);
+        for key in &keys {
+            let one = resolve_item_filename(&db, &group.id, &key.id, &key.title, "md", &key.created_at);
+            assert_eq!(names[key.id.as_str()], one);
+        }
+        let mut lower: Vec<String> = names.values().map(|n| n.to_lowercase()).collect();
+        lower.sort();
+        lower.dedup();
+        assert_eq!(lower.len(), 5, "two sources would share a file");
+    }
 
     #[test]
     fn test_parse_grokipedia_html() {

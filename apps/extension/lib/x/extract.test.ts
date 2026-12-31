@@ -1,6 +1,11 @@
 import { parseHTML } from "linkedom";
 import { describe, expect, it } from "vitest";
-import { convertPhotoUrl, extractMediaFromArticle, extractXThread } from "./extract";
+import {
+  convertPhotoUrl,
+  extractMediaFromArticle,
+  extractXThread,
+  postedAtFromStatusId,
+} from "./extract";
 
 function makeDoc(html: string): Document {
   const { document } = parseHTML(`<!DOCTYPE html><html><body>${html}</body></html>`);
@@ -251,5 +256,92 @@ describe("extractXThread author name trimming", () => {
     if (resDot.status === "ok") {
       expect(resDot.posts[0]?.authorName).toBe("Bob");
     }
+  });
+});
+
+// X's markup without data-testid, trimmed from pages it served in December 2026.
+describe("extractXThread with X's newer markup", () => {
+  function newPost(o: {
+    handle: string;
+    name: string;
+    id: string;
+    time?: string;
+    text?: string;
+    after?: string;
+  }): string {
+    return `<article role="none"><div><div data-post-avatar="true"><a href="/${o.handle}"><img alt="@${o.handle}" src="https://pbs.twimg.com/profile_images/1/a_normal.jpg"></a></div>
+      <div><span><a href="/${o.handle}"><div dir="auto">${o.name}</div></a><span aria-label="Verified account" role="button"></span><a aria-label="Square" href="/Square"><img alt="Square" src="https://pbs.twimg.com/profile_images/2/b_normal.jpg"></a></span><span><a href="/${o.handle}"><span dir="ltr">@${o.handle}</span></a></span></div>
+      <span><a href="/${o.handle}/status/${o.id}">${o.time ?? "Dec 22"}</a></span>
+      ${o.text === undefined ? "" : `<div dir="auto" lang="en"><span>${o.text}</span></div>`}${o.after ?? ""}
+      <div role="group" aria-label="22 replies"></div></div></article>`;
+  }
+  const quote = `<div data-slot="embedded-tweet-frame" role="link" data-href="/other/status/2135116661737111860"><a aria-hidden="true" href="/other/status/2135116661737111860"></a><article><div dir="auto">Other</div><span dir="ltr">@other</span><div dir="auto" lang="en"><span>Quoted words</span></div><img alt="Image" src="https://pbs.twimg.com/media/QUOTED?format=png&amp;name=large"></article></div>`;
+
+  function read(html: string, url: string) {
+    const result = extractXThread(makeDoc(html), url);
+    if (result.status !== "ok") throw new Error(result.message);
+    return result.posts;
+  }
+
+  it("reads the open post without the badge, the replies or the quoted post", () => {
+    const posts = read(
+      newPost({
+        handle: "sama",
+        name: "Sam Altman",
+        id: "2135179055028662577",
+        text: "Hello",
+        after: quote,
+      }) + newPost({ handle: "lexfridman", name: "Lex", id: "2135179055028662999", text: "Reply" }),
+      "https://x.com/sama/status/2135179055028662577",
+    );
+    expect(posts).toEqual([
+      {
+        postUrl: "https://x.com/sama/status/2135179055028662577",
+        authorName: "Sam Altman",
+        handle: "sama",
+        authorUrl: "https://x.com/sama",
+        postedAt: "2026-12-22T01:02:11.084Z",
+        text: "Hello",
+        media: [],
+      },
+    ]);
+  });
+
+  it("keeps the author's thread together", () => {
+    const thread = ["1002103360646823936", "1002103497725173760", "1002103559276478464"];
+    const posts = read(
+      thread
+        .map((id, i) => newPost({ handle: "naval", name: "Naval", id, text: `Part ${i}` }))
+        .join("") +
+        newPost({ handle: "reader", name: "Reader", id: "1002103627387813888", text: "Nice" }),
+      `https://x.com/naval/status/${thread[1]}`,
+    );
+    expect(posts.map((post) => post.text)).toEqual(["Part 0", "Part 1", "Part 2"]);
+  });
+
+  it("reads links, line breaks, photos and videos, and leaves out Show more", () => {
+    const [post] = read(
+      newPost({
+        handle: "karpathy",
+        name: "Andrej",
+        id: "2116957135661945283",
+        text: `One\nTwo <a href="https://t.co/x" title="https://hackertube.org/long">hackertube.org/lo…</a></span> <button type="button">Show more</button><span>`,
+        after: `<img alt="A chart" src="https://pbs.twimg.com/media/HWD?format=jpg&amp;name=large"><a href="/karpathy/status/2116957135661945283/photo/1">View media</a><div role="group" aria-label="Video"><video src="blob:x"></video></div>`,
+      }),
+      "https://x.com/karpathy/status/2116957135661945283",
+    );
+    expect(post?.text).toBe("One\nTwo https://hackertube.org/long");
+    expect(post?.media).toEqual([
+      { type: "photo", url: "https://pbs.twimg.com/media/HWD.jpg?name=orig", alt: "A chart" },
+      { type: "video", durationSeconds: null },
+    ]);
+  });
+
+  it("takes the time from the ID, and from the text for the oldest posts", () => {
+    expect(postedAtFromStatusId("1002103360646823936", "")).toBe("2018-05-31T08:23:54.015Z");
+    expect(postedAtFromStatusId("20", "2:20 AM · Mar 22, 2006")).toBe(
+      new Date(2006, 2, 22, 2, 20).toISOString(),
+    );
+    expect(postedAtFromStatusId("20", "")).toBeNull();
   });
 });

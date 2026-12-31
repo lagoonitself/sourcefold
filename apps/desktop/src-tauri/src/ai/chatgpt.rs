@@ -28,7 +28,7 @@ use sha2::{Digest, Sha256};
 use tiny_http::{Response, Server};
 
 use super::{read_json, write_json, AiError, ModelInfo, USER_AGENT};
-use crate::commands::auth::{escape_html, page, parse_query_param};
+use crate::server::parse_query_param;
 
 const AUTH_FILE: &str = "chatgpt_auth.json";
 const AUTHORIZE_URL: &str = "https://auth.openai.com/api/accounts/authorize";
@@ -751,6 +751,31 @@ pub async fn complete(model: &str, instructions: &str, input: &str) -> Result<St
         reader.push(&String::from_utf8_lossy(&pending));
     }
     reader.finish()
+}
+
+fn html_response(html: String, status: u16) -> Response<std::io::Cursor<Vec<u8>>> {
+    let mut resp = Response::from_string(html).with_status_code(status);
+    if let Ok(header) = tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..]) {
+        resp.add_header(header);
+    }
+    resp
+}
+
+fn page(title: &str, message: &str, ok: bool, status: u16) -> Response<std::io::Cursor<Vec<u8>>> {
+    let color = if ok { "#16a34a" } else { "#e11d48" };
+    let html = format!(
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sourcefold</title></head><body style=\"font-family: system-ui, sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; background: #fafafa;\"><div style=\"background: white; border: 1px solid #e5e5e5; border-radius: 8px; padding: 24px 32px; text-align: center;\"><h1 style=\"color: {}; font-size: 20px; margin: 0 0 8px;\">{}</h1><p style=\"color: #666; margin: 0;\">{}</p></div></body></html>",
+        color, title, message
+    );
+    html_response(html, status)
+}
+
+/// Escapes text from the query string before it goes into the page.
+fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 #[cfg(test)]

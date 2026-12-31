@@ -1,8 +1,6 @@
-import { browser } from "wxt/browser";
 import type { CaptureRequest, XPostCapture } from "@sourcefold/core";
-import { sendNativeMessage } from "./native-messaging";
-import { invalidateTargetCache } from "./target";
-import { accountFetch, resolveTarget } from "./account-channel";
+import { NativeAnswerError, sendNativeMessage } from "./native-messaging";
+import { APP_NOT_FOUND_LABEL, invalidateTargetCache, resolveTarget } from "./target";
 import { DEFAULT_DESKTOP_HTTP, localServerFetch } from "./local-server";
 
 export interface Folder {
@@ -29,6 +27,8 @@ export interface CheckUrlResult {
   title?: string;
   folder_id?: string;
   folder_name?: string;
+  /** Another group of the same project that has the page. */
+  elsewhere?: { folder_id: string };
 }
 
 export interface RecentXItem {
@@ -43,21 +43,29 @@ export class ApiError extends Error {
   status: number;
   code?: string;
   folderName?: string;
+  /** For a duplicate: the group that has the page, which may not be the one it was saved to. */
+  folderId?: string;
 
-  constructor(message: string, status: number, code?: string, folderName?: string) {
+  constructor(
+    message: string,
+    status: number,
+    code?: string,
+    folderName?: string,
+    folderId?: string,
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.folderName = folderName;
+    this.folderId = folderId;
   }
 }
 
 /**
  * Normalize a Sourcefold response envelope so callers can handle either:
- *  - Web app / wrapped responses:  { data: [...] } or { data: { ... } }
- *  - Desktop app / raw responses:   [...] or { ... }
- *  - Native messaging wrapped:       { data: [...] }
+ *  - Wrapped:  { data: [...] } or { data: { ... } }
+ *  - Raw:      [...] or { ... }
  *
  * Always returns the inner `data` payload when present, otherwise the raw value.
  */
@@ -71,35 +79,8 @@ export function unwrapResponse<T = any>(payload: any): T {
   return payload as T;
 }
 
-/** Reads a Sourcefold answer: the `{ data }` payload, or an `ApiError` with the server's message. */
-export function readAnswer<T>(status: number, json: any, fallback: string): T {
-  if (status === 0 || status >= 400) {
-    const message = json?.error?.message || fallback;
-    throw new ApiError(message, status, json?.error?.code, json?.error?.folder_name);
-  }
-  return unwrapResponse<T>(json);
-}
-
 /**
- * A request to the account (Supabase and Drive, no website), run by the local API in the
- * background worker. The popup never sees a token.
- */
-export async function apiFetchAccount<T>(path: string, init?: RequestInit): Promise<T> {
-  const body = typeof init?.body === "string" ? init.body : undefined;
-  const res = await accountFetch({ path, method: init?.method ?? "GET", body });
-  let json: any = null;
-  try {
-    json = res.body ? JSON.parse(res.body) : null;
-  } catch {
-    // Non-JSON response
-  }
-  if (res.status === 401) invalidateTargetCache();
-  return readAnswer<T>(res.status, json, `Sourcefold returned ${res.status}.`);
-}
-
-/**
- * Make an HTTP request to the local desktop app offline server.
- * Never sends any auth token.
+ * Make an HTTP request to the open desktop app's local server.
  */
 export async function apiFetchDesktopHttp<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
@@ -135,7 +116,7 @@ export async function apiFetchDesktopHttp<T>(path: string, init?: RequestInit): 
       `Sourcefold desktop returned ${response.status}: ${response.statusText}`;
     const code = json?.error?.code;
     const folderName = json?.error?.folder_name;
-    throw new ApiError(message, response.status, code, folderName);
+    throw new ApiError(message, response.status, code, folderName, json?.error?.folder_id);
   }
 
   return unwrapResponse<T>(json);
@@ -147,59 +128,22 @@ async function executeWithTarget<T>(
   httpInit?: RequestInit,
 ): Promise<T> {
   const target = await resolveTarget();
+  if (target.type === "missing") throw new ApiError(target.displayLabel, 0);
+  if (target.transport === "http") return apiFetchDesktopHttp<T>(httpPath, httpInit);
 
-  if (target.type === "signed-out" || target.type === "error") {
-    throw new ApiError(target.displayLabel, 0);
-  }
-
-  // Signed in (the extension itself, or the desktop app's sign-in): the account
-  if (target.type === "account") {
-    return await apiFetchAccount<T>(httpPath, httpInit);
-  }
-
-  // Desktop reachable but not signed in: save to desktop offline library
-  if (target.type === "desktop-offline") {
-    if (target.transport === "native") {
-      try {
-        const nativeResult = await sendNativeMessage<any>(nativePayload);
-        return unwrapResponse<T>(nativeResult);
-      } catch (err) {
-        // Try dynamic registration of extension ID if needed
-        try {
-          const extensionId = browser.runtime?.id;
-          if (extensionId) {
-            localServerFetch("/api/native-host/register", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ extension_id: extensionId }),
-            }).catch(() => {});
-          }
-        } catch {
-          // Non-blocking
-        }
-
-        // Native messaging failed: fallback to local HTTP (offline, no token)
-        try {
-          return await apiFetchDesktopHttp<T>(httpPath, httpInit);
-        } catch (httpErr) {
-          invalidateTargetCache();
-          throw err instanceof ApiError ? err : httpErr;
-        }
-      }
-    } else {
-      // transport is http
-      return await apiFetchDesktopHttp<T>(httpPath, httpInit);
+  try {
+    return unwrapResponse<T>(await sendNativeMessage<any>(nativePayload));
+  } catch (err) {
+    if (err instanceof NativeAnswerError) {
+      const status = err.code === "duplicate" ? 409 : 400;
+      throw new ApiError(err.message, status, err.code, err.folderName, err.folderId);
     }
+    invalidateTargetCache();
+    throw new ApiError(err instanceof Error ? err.message : APP_NOT_FOUND_LABEL, 0);
   }
-
-  throw new ApiError("Unknown target", 0);
 }
 
-/**
- * One request through the same target routing as the functions below: the account, the desktop
- * app offline (native messaging, then loopback HTTP). Used by features that add their own routes,
- * such as the shelf.
- */
+/** One request to the app. Used by features that add their own routes, such as the shelf. */
 export function sourcefoldRequest<T>(
   nativePayload: any,
   httpPath: string,

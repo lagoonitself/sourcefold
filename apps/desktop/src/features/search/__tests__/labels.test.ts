@@ -1,11 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  LOCAL_COPY_MESSAGE,
-  WEB_UPDATE_MESSAGE,
-  buildFolderNames,
-  footerStatus,
-  indexNotice,
-} from "../labels";
+import { buildFolderNames, footerStatus, indexNotice } from "../labels";
 import type { SearchStatus } from "../search-api";
 
 function status(overrides: Partial<SearchStatus> = {}): SearchStatus {
@@ -26,16 +20,6 @@ describe("indexNotice", () => {
     expect(indexNotice(null)).toBeNull();
     expect(indexNotice(status())).toBeNull();
     expect(indexNotice(status({ state: "indexing" }))).toBeNull();
-  });
-
-  it("asks for Local copy when there are no files to read", () => {
-    expect(indexNotice(status({ state: "needs_local_copy" }))).toBe(LOCAL_COPY_MESSAGE);
-    expect(LOCAL_COPY_MESSAGE).toBe("Turn on Local copy in Settings to search inside sources.");
-  });
-
-  it("asks for a web app update", () => {
-    expect(indexNotice(status({ state: "needs_web_update" }))).toBe(WEB_UPDATE_MESSAGE);
-    expect(WEB_UPDATE_MESSAGE).toBe("Update the web app to search inside sources.");
   });
 
   it("shows an error's message", () => {
@@ -68,7 +52,7 @@ describe("footerStatus", () => {
 
   it("shows nothing before the first answer or when a notice takes its place", () => {
     expect(footerStatus(null, true)).toEqual({ index: null, meaning: null });
-    expect(footerStatus(status({ state: "needs_local_copy" }), true)).toEqual({
+    expect(footerStatus(status({ state: "error", message: "Disk is full." }), true)).toEqual({
       index: null,
       meaning: null,
     });

@@ -28,17 +28,10 @@ export function buildFolderNames(folders: readonly Folder[]): FolderNames {
   };
 }
 
-export const LOCAL_COPY_MESSAGE = "Turn on Local copy in Settings to search inside sources.";
-export const WEB_UPDATE_MESSAGE = "Update the web app to search inside sources.";
-
 /** A line to show above the results when the index cannot be searched, else null. */
 export function indexNotice(status: SearchStatus | null): string | null {
   if (!status) return null;
   switch (status.state) {
-    case "needs_local_copy":
-      return LOCAL_COPY_MESSAGE;
-    case "needs_web_update":
-      return WEB_UPDATE_MESSAGE;
     case "error":
       return status.message ?? "Couldn't search inside sources. Try again in a moment.";
     default:

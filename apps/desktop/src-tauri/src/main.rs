@@ -2,7 +2,30 @@
 
 use std::env;
 use std::sync::{Arc, Mutex};
-use sourcefold_desktop::{agent, commands, db::Database, local_api, native_host, native_installer, search, server};
+use std::time::Duration;
+use sourcefold_desktop::{agent, commands, db::Database, native_host, native_installer, search, server};
+
+/// How often the app looks for saves made by the native messaging process.
+const WATCH_EVERY: Duration = Duration::from_secs(1);
+
+/// The browser extension saves through its own process (`--native-messaging`), which writes to the
+/// same database. SQLite's `data_version` changes only when another connection wrote, so the
+/// window reloads right after such a save and never for the app's own changes.
+fn watch_other_writers(db: Database, app: tauri::AppHandle) {
+    use tauri::Emitter;
+    std::thread::spawn(move || {
+        let mut seen = db.data_version().ok();
+        loop {
+            std::thread::sleep(WATCH_EVERY);
+            let now = db.data_version().ok();
+            if now.is_some() && now != seen {
+                seen = now;
+                let _ = app.emit("data-changed", ());
+                search::notify();
+            }
+        }
+    });
+}
 
 fn main() {
     let args: Vec<String> = env::args().collect();
@@ -57,9 +80,8 @@ fn main() {
         }
     };
 
-    // Auto-install / refresh native host manifest on startup when concrete extension IDs
-    // are provided (e.g. via SOURCEFOLD_EXTENSION_IDS). We never register a wildcard
-    // origin, because Chrome rejects it.
+    // Tell the browsers on this computer how to reach the app, on every start, so the extension
+    // finds it after a move or an update. SOURCEFOLD_EXTENSION_IDS adds Chrome IDs for development.
     let startup_ids: Vec<String> = std::env::var("SOURCEFOLD_EXTENSION_IDS")
         .unwrap_or_default()
         .split(',')
@@ -67,16 +89,15 @@ fn main() {
         .filter(|s| !s.is_empty())
         .map(String::from)
         .collect();
-    if !startup_ids.is_empty() {
-        let _ = native_installer::install_native_host(&startup_ids);
+    if let Err(e) = native_installer::install_native_host(&startup_ids) {
+        eprintln!("Couldn't register with the browsers: {}", e);
     }
 
     // Spawn background HTTP server for local extension fallback (127.0.0.1:23456)
     let server_db = Arc::new(Mutex::new(db.clone()));
 
     let search_db = db.clone();
-
-    let auth_flow_state = Arc::new(commands::auth::AuthFlowState::default());
+    let watched_db = db.clone();
 
     // This run's key for the Sourcefold MCP server. It is written to agent.json by the local server
     // once the port is bound. App process only: the native-messaging branch above has returned.
@@ -86,15 +107,10 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        // In-app updates: checks latest.json on the newest GitHub release (tauri.conf.json →
-        // plugins.updater), installs the signed installer and restarts.
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init())
         .manage(db)
-        .manage(auth_flow_state)
-        .manage(local_api::LocalApiBridge::default())
         .setup(move |_app| {
             let handle = _app.handle().clone();
+            watch_other_writers(watched_db, handle.clone());
             server::start_local_server(server_db, server::DEFAULT_PORT, Some(handle));
             // The search indexer lives in the app process only, never in the native-host one.
             search::start(search_db);
@@ -124,25 +140,16 @@ fn main() {
             commands::open_item_file,
             commands::update_note,
             commands::search_items,
+            commands::search_titles,
             commands::get_settings,
             commands::update_settings,
             commands::install_native_host,
             commands::get_native_host_status,
-            commands::get_session,
-            commands::sign_out,
-            commands::set_offline_mode,
-            commands::start_sign_in,
-            commands::session_set,
-            commands::local_api_respond,
-            commands::cancel_sign_in,
             commands::substack_fetch,
             commands::get_substack_cookie,
             commands::set_substack_cookie,
             commands::clear_substack_cookie,
             commands::web_fetch,
-            commands::sync_local_copy,
-            commands::get_local_copy_enabled,
-            commands::set_local_copy_enabled,
             commands::open_storage_folder,
             commands::list_highlights,
             commands::put_highlight,
@@ -166,12 +173,9 @@ fn main() {
             commands::search_embed_jobs,
             commands::search_put_vectors,
             commands::search_delete_vectors,
-            commands::open_claude_extension,
             commands::project_file_export,
             commands::project_file_inspect,
             commands::project_file_import,
-            commands::project_file_write,
-            commands::project_file_read,
             commands::project_file_cancel,
             commands::list_shelf,
             commands::add_shelf_links,

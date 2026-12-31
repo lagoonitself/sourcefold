@@ -1,5 +1,5 @@
 import * as React from "react";
-import { isTauri, searchItems } from "@/lib/api";
+import { isTauri, searchTitles } from "@/lib/api";
 import { embedQuery } from "./embedding";
 import { createLatestGate } from "./latest-gate";
 import { EMPTY_RESULTS, foldResponse, type SearchResults } from "./merge";
@@ -62,9 +62,9 @@ export function useSearch({ open, query, scope, projectId }: UseSearchArgs): Use
       };
 
       // Titles do not need the index, so they also work in the web build and with Local copy off.
-      const titles = searchItems(trimmed, projectScope)
-        .then((items) => {
-          if (fresh()) setResults((prev) => ({ ...prev, sources: items.slice(0, SOURCE_LIMIT) }));
+      const titles = searchTitles(trimmed, projectScope, SOURCE_LIMIT)
+        .then((sources) => {
+          if (fresh()) setResults((prev) => ({ ...prev, sources }));
         })
         .catch((e) => {
           if (fresh()) setResults((prev) => ({ ...prev, sources: [] }));

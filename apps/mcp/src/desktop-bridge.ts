@@ -1,5 +1,4 @@
-import { join } from "node:path";
-import { appDataDir, readJsonFile } from "./config";
+import { ONE_REQUEST_PER_CONNECTION, readAgentFile, type AgentFile } from "./config";
 import type {
   DesktopSearchRequest,
   DesktopStatus,
@@ -8,8 +7,7 @@ import type {
   SubstackFetchResult,
 } from "./types";
 
-// The desktop app's `/api/agent/*` routes on its loopback server (docs/dev/handoff-mcp.md,
-// "Desktop bridge"). The app writes a new key to `agent.json` on every start; it is read on every
+// The desktop app's `/api/agent/*` routes on its loopback server. The app writes a new key to `agent.json` on every start; it is read on every
 // call, so a restarted app is picked up at once.
 
 export const DESKTOP_CLOSED_MESSAGE = "Open the Sourcefold desktop app first.";
@@ -31,34 +29,13 @@ export interface DesktopBridge {
   substackFetch(url: string, withCookie: boolean): Promise<SubstackFetchResult>;
 }
 
-/** A safe bridge for a server request that cannot reach the user's desktop app. */
-export const closedDesktopBridge: DesktopBridge = {
-  status: async () => null,
-  search: async () => {
-    throw new DesktopClosedError();
-  },
-  show: async () => {
-    throw new DesktopClosedError();
-  },
-  changed: async () => {},
-  substackFetch: async () => {
-    throw new DesktopClosedError();
-  },
-};
-
-interface AgentFile {
-  port?: number;
-  key?: string;
-}
-
 export interface DesktopBridgeDeps {
   agentFile?: () => AgentFile | null;
   fetch?: typeof fetch;
 }
 
 export function createDesktopBridge(deps: DesktopBridgeDeps = {}): DesktopBridge {
-  const agentFile =
-    deps.agentFile ?? (() => readJsonFile<AgentFile>(join(appDataDir(), "agent.json")));
+  const agentFile = deps.agentFile ?? readAgentFile;
   const fetchImpl = deps.fetch ?? fetch;
 
   async function call<T>(method: "GET" | "POST", route: string, body: unknown, timeoutMs: number) {
@@ -70,6 +47,7 @@ export function createDesktopBridge(deps: DesktopBridgeDeps = {}): DesktopBridge
       res = await fetchImpl(`http://127.0.0.1:${file.port}/api/agent/${route}`, {
         method,
         headers: {
+          ...ONE_REQUEST_PER_CONNECTION,
           Authorization: `Bearer ${file.key}`,
           ...(body === undefined ? {} : { "Content-Type": "application/json" }),
         },

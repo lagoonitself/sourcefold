@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::catalog::{self, CatalogEntry, CatalogState};
+use super::catalog::{self, CatalogEntry};
 use super::indexer::{sync_catalog, sync_project};
 use super::query::{self, Matched, SearchRequest};
 use super::store::{SearchStore, VECTOR_DIMS};
@@ -64,7 +64,7 @@ fn request(query: &str, scope: &str, project: Option<&str>) -> SearchRequest {
 }
 
 fn catalog_of(entries: Vec<CatalogEntry>) -> catalog::Catalog {
-    catalog::Catalog { state: CatalogState::Ready, entries }
+    catalog::Catalog { entries }
 }
 
 fn unit_vector(hot: usize) -> Vec<f32> {
@@ -549,8 +549,7 @@ mod catalog_db {
         db.set_setting("storage_dir", &root.to_string_lossy()).unwrap();
         crate::service::create_note(&db, "general", "My Note", "hello catalog").unwrap();
 
-        let catalog = catalog::build_offline(&db, &root).unwrap();
-        assert_eq!(catalog.state, CatalogState::Ready);
+        let catalog = catalog::build_in(&db, &root).unwrap();
         assert_eq!(catalog.entries.len(), 1);
         let entry = &catalog.entries[0];
         assert_eq!(entry.project_id, "inbox");
@@ -564,43 +563,5 @@ mod catalog_db {
         let found = query::run(&store, &request("catalog", "project", Some("inbox"))).unwrap();
         assert_eq!(found.passages.len() + found.notes.len(), 1);
         assert_eq!(found.notes[0].source, "note");
-    }
-
-    #[test]
-    fn signed_in_catalog_states() {
-        let db = Database::open_in_memory().unwrap();
-        let root = std::env::temp_dir().join("sourcefold-catalog-root");
-
-        crate::local_copy::set_enabled(&db, false).unwrap();
-        assert_eq!(catalog::build_signed_in(&db, &root).unwrap().state, CatalogState::NeedsLocalCopy);
-
-        crate::local_copy::set_enabled(&db, true).unwrap();
-        assert_eq!(catalog::build_signed_in(&db, &root).unwrap().state, CatalogState::Ready);
-
-        // Files the local copy wrote before the web app described them.
-        db.set_local_copy_file("i1", "Proj/a.md", "v1").unwrap();
-        assert_eq!(catalog::build_signed_in(&db, &root).unwrap().state, CatalogState::Waiting);
-        // Described, but without a project: the web app is too old.
-        db.set_local_copy_meta(&[("i1".into(), None, None, None, "web".into())]).unwrap();
-        assert_eq!(catalog::build_signed_in(&db, &root).unwrap().state, CatalogState::NeedsWebUpdate);
-
-        // With a project it is searchable, and a Word copy never is.
-        db.set_local_copy_meta(&[(
-            "i1".into(),
-            Some("proj-1".into()),
-            Some("group-1".into()),
-            Some("Title".into()),
-            "web".into(),
-        )])
-        .unwrap();
-        db.set_local_copy_file("i1:docx", "Proj/a.docx", "v1").unwrap();
-        let catalog = catalog::build_signed_in(&db, &root).unwrap();
-        assert_eq!(catalog.state, CatalogState::Ready);
-        assert_eq!(catalog.entries.len(), 1);
-        assert_eq!(catalog.entries[0].project_id, "proj-1");
-        assert_eq!(catalog.entries[0].folder_id, "group-1");
-        assert_eq!(catalog.entries[0].title, "Title");
-        assert_eq!(catalog.entries[0].path, root.join("Proj").join("a.md"));
-        assert_eq!(catalog.counts().get("proj-1"), Some(&1));
     }
 }

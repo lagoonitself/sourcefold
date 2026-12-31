@@ -2,8 +2,6 @@ import * as React from "react";
 import { PanelLeftOpen, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Kbd } from "@/components/ui/Kbd";
-import { DriveSyncStatus } from "@/features/drive";
-import { LinkQueueStatus } from "@/features/link-queue/LinkQueueStatus";
 import type { Folder } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { PROJECT_VIEW_LABELS, type ProjectView } from "../research/project-view";
@@ -23,13 +21,9 @@ export interface TopBarProps {
   projectView?: ProjectView | null;
   /** The shelf is in the sheet: the breadcrumb reads just "Shelf". */
   shelfOpen?: boolean;
-  /** All folders, to name the group a queued link was added to. */
-  folders: Folder[];
-  /** Opens a saved source by its item id (from the Links from Claude panel). */
-  onOpenLinkedItem: (itemId: string) => void;
 }
 
-/** Where you are, search, Drive status and the main action. It also drags the window on macOS. */
+/** Where you are, search and the main action. It also drags the window on macOS. */
 export function TopBar({
   isMac,
   sidebarDocked,
@@ -42,8 +36,6 @@ export function TopBar({
   canAddLinks,
   projectView,
   shelfOpen = false,
-  folders,
-  onOpenLinkedItem,
 }: TopBarProps) {
   const mod = isMac ? "⌘" : "Ctrl+";
 
@@ -139,9 +131,6 @@ export function TopBar({
         <span className="hidden flex-1 text-left @[520px]/topbar:inline">Search sources</span>
         <Kbd className="hidden @[520px]/topbar:inline-flex">/</Kbd>
       </button>
-
-      <LinkQueueStatus folders={folders} onOpenItem={onOpenLinkedItem} />
-      <DriveSyncStatus />
 
       <Button
         onClick={onAddLinks}

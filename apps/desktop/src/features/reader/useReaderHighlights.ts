@@ -34,6 +34,7 @@ import {
 } from "./blocks";
 import {
   clearMarks,
+  collectFootnoteDefs,
   collectFootnotes,
   collectTimestamps,
   elementsForHighlight,
@@ -42,7 +43,9 @@ import {
   MARK_ATTR,
   offsetBefore,
   rangeToOffsets,
-  wrapOffsets,
+  unwrapHighlights,
+  wrapHighlights,
+  type HighlightPlacement,
 } from "./dom-anchoring";
 import { citationsInRange, secondsAt, type FootnoteDef } from "./extract";
 import { openTargetFor } from "./open-decision";
@@ -259,10 +262,25 @@ export function useReaderHighlights(args: ReaderHighlightsArgs): ReaderHighlight
   }, [open, itemId]);
 
   // ---- marks on the page ---------------------------------------------------------------------
+  // What is painted now, so a new highlight is added to the page without redoing the others.
+  const paintedRef = React.useRef<{
+    root: HTMLElement;
+    bodyHtml: string;
+    marks: Map<string, string>;
+  } | null>(null);
   React.useLayoutEffect(() => {
     const root = bodyRef.current;
-    if (!root || !open) return;
-    clearMarks(root);
+    if (!root || !open) {
+      paintedRef.current = null;
+      return;
+    }
+    let painted = paintedRef.current;
+    if (!painted || painted.root !== root || painted.bodyHtml !== bodyHtml) {
+      clearMarks(root);
+      painted = { root, bodyHtml, marks: new Map() };
+      paintedRef.current = painted;
+    }
+    const wanted = new Map<string, { key: string; paint: HighlightPlacement | HTMLElement }>();
     const text = root.textContent ?? "";
     const placements = new Map<string, Placement>();
     const ok = new Set<string>();
@@ -271,8 +289,7 @@ export function useReaderHighlights(args: ReaderHighlightsArgs): ReaderHighlight
       if (h.kind === "image") {
         const img = h.image_src ? findImage(root, h.image_src, h.start_offset) : null;
         if (img) {
-          img.setAttribute(MARK_ATTR, h.id);
-          img.classList.add("reader-image-highlight");
+          wanted.set(h.id, { key: `image ${h.image_src} ${h.start_offset}`, paint: img });
           ok.add(h.id);
           startMap.set(h.id, offsetBefore(root, img));
         }
@@ -281,10 +298,29 @@ export function useReaderHighlights(args: ReaderHighlightsArgs): ReaderHighlight
       const placement = locateHighlight(text, h);
       if (!placement) continue;
       placements.set(h.id, placement);
-      wrapOffsets(root, placement.start, placement.end, h.id, "reader-highlight");
+      wanted.set(h.id, {
+        key: `${placement.start}-${placement.end}`,
+        paint: { id: h.id, ...placement },
+      });
       ok.add(h.id);
       startMap.set(h.id, placement.start);
     }
+    const marks = painted.marks;
+    const stale = [...marks.keys()].filter((id) => wanted.get(id)?.key !== marks.get(id));
+    unwrapHighlights(root, stale);
+    for (const id of stale) marks.delete(id);
+    const toWrap: HighlightPlacement[] = [];
+    for (const [id, { key, paint }] of wanted) {
+      if (marks.has(id)) continue;
+      marks.set(id, key);
+      if (paint instanceof HTMLElement) {
+        paint.setAttribute(MARK_ATTR, id);
+        paint.classList.add("reader-image-highlight");
+      } else {
+        toWrap.push(paint);
+      }
+    }
+    wrapHighlights(root, toWrap, "reader-highlight");
     placementsRef.current = placements;
     setAnchored((prev) => (sameSet(prev, ok) ? prev : ok));
     setStarts(startMap);
@@ -312,7 +348,7 @@ export function useReaderHighlights(args: ReaderHighlightsArgs): ReaderHighlight
       setReferences([]);
       return;
     }
-    setReferences(Array.from(collectFootnotes(root).defs.values()));
+    setReferences(Array.from(collectFootnoteDefs(root).values()));
   }, [bodyHtml, cites, bodyRef]);
 
   // ---- saving, in order ----------------------------------------------------------------------
@@ -842,12 +878,23 @@ export function useReaderHighlights(args: ReaderHighlightsArgs): ReaderHighlight
     setCurrentId(highlightIdInBlock(block));
   }, []);
 
+  // The blocks j and k step through; they only change with the text.
+  const blocksRef = React.useRef<{
+    root: HTMLElement;
+    bodyHtml: string;
+    blocks: HTMLElement[];
+  } | null>(null);
   const moveFocus = React.useCallback(
     (delta: 1 | -1) => {
       const root = bodyRef.current;
       const scroller = scrollRef.current;
       if (!root || !scroller) return;
-      const blocks = listBlocks(root);
+      let known = blocksRef.current;
+      if (!known || known.root !== root || known.bodyHtml !== bodyHtml) {
+        known = { root, bodyHtml, blocks: listBlocks(root) };
+        blocksRef.current = known;
+      }
+      const blocks = known.blocks;
       if (blocks.length === 0) return;
       const current = focusedRef.current;
       const at = current && root.contains(current) ? blocks.indexOf(current) : -1;
@@ -857,7 +904,7 @@ export function useReaderHighlights(args: ReaderHighlightsArgs): ReaderHighlight
           : blocks[Math.min(blocks.length - 1, Math.max(0, at + delta))];
       focusBlock(root, next);
     },
-    [bodyRef, focusBlock, scrollRef],
+    [bodyHtml, bodyRef, focusBlock, scrollRef],
   );
 
   const highlightNow = React.useCallback(() => {

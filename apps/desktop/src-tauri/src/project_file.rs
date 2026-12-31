@@ -23,7 +23,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::db::Database;
-use crate::local_copy::{image_file_names, image_urls, link_part};
+use crate::image_links::{image_file_names, image_urls, link_part};
 use crate::models::{Highlight, HighlightCitation, Item};
 use crate::service::{self, safe_name};
 
@@ -1628,6 +1628,7 @@ pub fn import_project_file_with(db: &Database, path: &Path, control: &RunControl
                         summary: source.summary.clone(),
                         author: source.author.clone(),
                         author_type: source.author_type.clone(),
+                        has_text: true,
                     };
                     let fields = service::item_file_fields(&item, source.title.clone(), Some(display_path(&source.group_id)));
                     let highlights = highlights_of.get(source.id.as_str()).cloned().unwrap_or_default();

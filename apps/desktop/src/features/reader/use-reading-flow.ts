@@ -1,5 +1,6 @@
 import * as React from "react";
 import { SOURCE_SPAN_ATTR } from "@sourcefold/core/reader";
+import { firstBlockBelow } from "./blocks";
 
 /**
  * Where the reader is in a source: the contents (its headings and the one you're in), how far
@@ -13,14 +14,60 @@ export interface OutlineEntry {
   element: HTMLElement;
 }
 
-export interface ReadingFlow {
-  outline: OutlineEntry[];
+/** Where the view is in the text. */
+export interface ReadingPlace {
   /** Index into `outline` of the section at the top of the view, or -1 before the first. */
   current: number;
   /** 0 to 1. */
   progress: number;
   /** Whole minutes left, or null when there's under a minute or nothing to read. */
   minutesLeft: number | null;
+}
+
+/**
+ * The place changes on every scroll step, so it lives outside React state: only what shows it
+ * (the progress line, the time left, the contents) draws again, never the article.
+ */
+export interface ReadingPlaceStore {
+  get: () => ReadingPlace;
+  set: (next: ReadingPlace) => void;
+  subscribe: (listener: () => void) => () => void;
+}
+
+export function createReadingPlace(): ReadingPlaceStore {
+  let place: ReadingPlace = { current: -1, progress: 0, minutesLeft: null };
+  const listeners = new Set<() => void>();
+  return {
+    get: () => place,
+    set: (next) => {
+      if (
+        next.current === place.current &&
+        next.progress === place.progress &&
+        next.minutesLeft === place.minutesLeft
+      ) {
+        return;
+      }
+      place = next;
+      listeners.forEach((listener) => listener());
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+}
+
+/** One value of the place; the component draws again only when that value changes. */
+export function useReadingPlace<T extends string | number | null>(
+  store: ReadingPlaceStore,
+  pick: (place: ReadingPlace) => T,
+): T {
+  return React.useSyncExternalStore(store.subscribe, () => pick(store.get()));
+}
+
+export interface ReadingFlow {
+  outline: OutlineEntry[];
+  place: ReadingPlaceStore;
   /** True for a few seconds after the reader reopened a source where you stopped. */
   resumed: boolean;
   jumpTo: (entry: OutlineEntry) => void;
@@ -93,6 +140,12 @@ export function pickBlock<T extends { start: number }>(blocks: T[], start: numbe
   return best;
 }
 
+/** Whole minutes left to read, or null when there's under a minute or nothing to read. */
+export function minutesLeftOf(words: number, progress: number): number | null {
+  const left = Math.floor((words * (1 - progress)) / WORDS_PER_MINUTE);
+  return words > 0 && left >= 1 ? left : null;
+}
+
 function topIn(scroller: HTMLElement, element: Element): number {
   return (
     element.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop
@@ -111,8 +164,7 @@ export function useReadingFlow(args: {
 }): ReadingFlow {
   const { open, itemId, bodyHtml, bodyText, bodyRef, scrollRef, landingItemId } = args;
   const [outline, setOutline] = React.useState<OutlineEntry[]>([]);
-  const [current, setCurrent] = React.useState(-1);
-  const [progress, setProgress] = React.useState(0);
+  const [place] = React.useState(createReadingPlace);
   const [resumed, setResumed] = React.useState(false);
   const words = React.useMemo(() => countWords(bodyText), [bodyText]);
 
@@ -125,7 +177,10 @@ export function useReadingFlow(args: {
   const measure = React.useCallback(() => {
     const scroller = scrollRef.current;
     if (!scroller) return;
-    headingTops.current = outlineRef.current.map((entry) => topIn(scroller, entry.element));
+    const offset = scroller.scrollTop - scroller.getBoundingClientRect().top;
+    headingTops.current = outlineRef.current.map(
+      (entry) => entry.element.getBoundingClientRect().top + offset,
+    );
   }, [scrollRef]);
 
   const update = React.useCallback(() => {
@@ -133,14 +188,15 @@ export function useReadingFlow(args: {
     if (!scroller) return;
     const max = scroller.scrollHeight - scroller.clientHeight;
     const next = max > 0 ? Math.min(1, Math.max(0, scroller.scrollTop / max)) : 1;
-    setProgress((prev) => (Math.abs(prev - next) < 0.002 ? prev : next));
+    const shown = place.get().progress;
+    const progress = Math.abs(shown - next) < 0.002 ? shown : next;
     const line = scroller.scrollTop + SECTION_OFFSET;
     let index = -1;
     headingTops.current.forEach((top, i) => {
       if (top <= line) index = i;
     });
-    setCurrent(index);
-  }, [scrollRef]);
+    place.set({ current: index, progress, minutesLeft: minutesLeftOf(words, progress) });
+  }, [scrollRef, place, words]);
 
   // The outline: headings of the rendered body (h1–h4).
   React.useEffect(() => {
@@ -187,13 +243,10 @@ export function useReadingFlow(args: {
         return;
       }
       const viewTop = scroller.getBoundingClientRect().top;
-      for (const block of body.querySelectorAll(`[${SOURCE_SPAN_ATTR}]`)) {
-        if (block.getBoundingClientRect().bottom > viewTop + 8) {
-          const start = spanStart(block);
-          if (start !== null) savePosition(itemId, { start, progress: fraction, at: Date.now() });
-          return;
-        }
-      }
+      const blocks = body.querySelectorAll(`[${SOURCE_SPAN_ATTR}]`);
+      const block = blocks[firstBlockBelow(blocks, viewTop + 8)];
+      const start = block ? spanStart(block) : null;
+      if (start !== null) savePosition(itemId, { start, progress: fraction, at: Date.now() });
     };
     const onScroll = () => {
       if (!frame) {
@@ -270,14 +323,8 @@ export function useReadingFlow(args: {
     setResumed(false);
   }, [scrollRef]);
 
-  const left = Math.floor((words * (1 - progress)) / WORDS_PER_MINUTE);
-  return {
-    outline,
-    current,
-    progress,
-    minutesLeft: words > 0 && left >= 1 ? left : null,
-    resumed,
-    jumpTo,
-    backToStart,
-  };
+  return React.useMemo(
+    () => ({ outline, place, resumed, jumpTo, backToStart }),
+    [outline, place, resumed, jumpTo, backToStart],
+  );
 }

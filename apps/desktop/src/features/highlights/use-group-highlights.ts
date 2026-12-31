@@ -2,8 +2,10 @@ import * as React from "react";
 import type { Highlight } from "@sourcefold/core";
 import { getHighlights } from "@/lib/api";
 import { onRefresh } from "@/lib/refresh";
-import { isSessionExpiredError } from "@/lib/remote-client";
+import { reuseUnchanged } from "@/lib/stable";
 import { errorMessage } from "@/lib/utils";
+
+const NO_HIGHLIGHTS: Highlight[] = [];
 
 export interface GroupHighlights {
   highlights: Highlight[];
@@ -31,9 +33,14 @@ export function useGroupHighlights(folderId: string | null): GroupHighlights {
     try {
       const data = await getHighlights({ folderId });
       if (requestId !== requestRef.current) return;
-      setState({ folderId, highlights: data, error: null, loaded: true });
+      setState((prev) => ({
+        folderId,
+        highlights: reuseUnchanged(prev.highlights, data),
+        error: null,
+        loaded: true,
+      }));
     } catch (err) {
-      if (requestId !== requestRef.current || isSessionExpiredError(err)) return;
+      if (requestId !== requestRef.current) return;
       setState((prev) => ({
         folderId,
         highlights: prev.folderId === folderId ? prev.highlights : [],
@@ -58,8 +65,9 @@ export function useGroupHighlights(folderId: string | null): GroupHighlights {
   }, [refresh]);
 
   const current = state.folderId === folderId;
+  const highlights = current ? state.highlights : NO_HIGHLIGHTS;
   return {
-    highlights: current ? state.highlights : [],
+    highlights,
     loading: !current || !state.loaded,
     error: current ? state.error : null,
     refresh,

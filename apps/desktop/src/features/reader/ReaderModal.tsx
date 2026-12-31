@@ -165,6 +165,7 @@ export function ReaderModal({
     bodyRef,
     scrollRef,
     initialSearch,
+    highlights: highlights.highlights,
   });
 
   // Opened at a highlight or a search match: that source lands there, not where you stopped.

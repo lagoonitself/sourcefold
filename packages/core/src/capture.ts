@@ -11,6 +11,7 @@ export {
   type WikipediaErrorCode,
   type WikipediaFetchOptions,
 } from "./wikipedia/fetch";
+export { redditPageToCapture } from "./reddit/page";
 export { fetchSourceCapture, type SourceCaptureDeps } from "./sources";
 export {
   YOUTUBE_BLOCKED_MESSAGE,

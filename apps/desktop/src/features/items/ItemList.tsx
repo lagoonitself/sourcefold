@@ -1,21 +1,6 @@
 import * as React from "react";
 import { AnimatePresence, motion } from "motion/react";
-import {
-  BookOpen,
-  Check,
-  Copy,
-  ExternalLink,
-  FileStack,
-  FileText,
-  Folder as FolderIcon,
-  Loader2,
-  MessageSquare,
-  MoreVertical,
-  Pencil,
-  ScrollText,
-  Tag,
-  Trash2,
-} from "lucide-react";
+import { Check, Copy, FileStack, Folder as FolderIcon, ScrollText, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/Button";
 import {
@@ -29,42 +14,28 @@ import {
 } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/Input";
 import { Kbd } from "@/components/ui/Kbd";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/DropdownMenu";
 import { EmptyState } from "@/components/ui/EmptyState";
 import type { Triage } from "@sourcefold/core";
+import { useStableCallback } from "@/lib/stable";
 import type { Folder, Item } from "@/lib/types";
 import { deleteItem, openImage, renameItem } from "@/lib/api";
 import { openUrl, cn, errorMessage } from "@/lib/utils";
 import { NoteDialog } from "./NoteDialog";
 import { MoveItemDialog } from "./MoveItemDialog";
-import { linkOfItem, openSource, opensInReader } from "../reader/open-decision";
-import {
-  formatSavedDate,
-  getSourceKind,
-  getSourceMetaLine,
-  SourceTile,
-  StatusIcon,
-} from "./source-kinds";
+import { linkOfItem, openSource } from "../reader/open-decision";
+import { ItemRow, useRowWatcher, type RowAction } from "./ItemRow";
 import { onGroupAction } from "./group-actions";
 import { tldrEngine, TOGGLE_PANE_EVENT, useTldrVersion } from "../tldr/tldr-store";
 import { getTldrPrefs, useTldrPrefs } from "../tldr/tldr-prefs";
 import { canHaveTldr } from "../tldr/tldr-engine";
 import { listTldrs } from "../tldr/tldr-api";
-import { hasTextSelection, isMacPlatform, isTypingContext } from "../shortcuts/key-utils";
+import { hasTextSelection, isTypingContext } from "../shortcuts/key-utils";
 import {
   BulkStatusMenu,
   BulkTagMenu,
   ListFilterBar,
   SummaryDialog,
-  TagChips,
   TagsDialog,
-  TriageMark,
   NO_FILTER,
   addTag,
   filterItems,
@@ -72,7 +43,6 @@ import {
   isFiltering,
   projectIdOf,
   removeTag,
-  researchMetaLine,
   resolveFilter,
   useItemResearch,
   type ListFilter,
@@ -190,7 +160,6 @@ export function ItemList({
   const lastToggledIdRef = React.useRef<string | null>(null);
   const copiedTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const selectAllRef = React.useRef<HTMLInputElement>(null);
-  const isMac = React.useMemo(() => isMacPlatform(), []);
   const listContainerRef = React.useRef<HTMLDivElement>(null);
 
   const selectionMode = selecting || selectedIds.size > 0;
@@ -716,6 +685,31 @@ export function ItemList({
     }
   };
 
+  const rowsRef = React.useRef<HTMLDivElement>(null);
+  const watchRow = useRowWatcher(rowsRef);
+
+  /** What a click in a row does; one stable function, so a row only draws when it changed. */
+  const handleRowAction = useStableCallback(
+    (action: RowAction, item: Item, shiftKey: boolean = false) => {
+      setFocusedItemId(item.id);
+      if (action === "press") {
+        if (selectionMode) toggleSelected(item.id);
+        else handleOpenSource(item);
+      } else if (action === "toggle") toggleSelected(item.id, shiftKey);
+      else if (action === "note") setNoteItem(item);
+      else if (action === "read") onOpenReader?.(item);
+      else if (action === "open") handleOpenSource(item, { forceExternal: true });
+      else if (action === "copy-link") void handleCopyLinks([item]);
+      else if (action === "tags") setTagsTarget([item]);
+      else if (action === "summary") setSummaryTarget(item);
+      else if (action === "move") setMoveOpen(true);
+      else if (action === "rename") {
+        setRenameItemTarget(item);
+        setRenameValue(item.title);
+      } else if (action === "delete") setDeleteConfirmOpen(true);
+    },
+  );
+
   const selectedLinkCount = selectedItems.filter((i) => linkOf(i)).length;
 
   return (
@@ -853,7 +847,13 @@ export function ItemList({
       </AnimatePresence>
 
       {/* Item rows */}
-      <div className={cn("flex flex-1 flex-col gap-0.5 overflow-y-auto", selectionMode && "pb-20")}>
+      <div
+        ref={rowsRef}
+        className={cn(
+          "-mx-2.5 flex flex-1 flex-col gap-0.5 overflow-x-hidden overflow-y-auto px-2.5",
+          selectionMode && "pb-20",
+        )}
+      >
         {items.length === 0 ? (
           <div className="flex flex-1 items-center justify-center py-12">
             {isFiltering(filter) && allItems.length > 0 ? (
@@ -891,267 +891,21 @@ export function ItemList({
           </div>
         ) : (
           items.map((item, index) => {
-            const isSelected = selectedIds.has(item.id);
             const isFocusedRow = item.id === focusedItemId;
-            const hasNote = Boolean(item.kind !== "note" && item.note && item.note.trim());
-            const canRead = opensInReader(item);
-            const kind = getSourceKind(item.kind);
-            const tldr = tldrPrefs.showInList ? tldrEngine.tldrs.get(item.id) : undefined;
-            const tldrState = tldrEngine.states.get(item.id);
-            const metaLine = tldr
-              ? tldr.tldr.gist
-              : researchMetaLine(
-                  item,
-                  getSourceMetaLine(item.kind, item.meta as Record<string, unknown> | null),
-                );
-            const staggerDelay = index < 12 ? index * 0.02 : 0;
-
             return (
-              <motion.div
+              <ItemRow
                 key={item.id}
-                data-item-id={item.id}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1], delay: staggerDelay }}
-                onClick={() => {
-                  setFocusedItemId(item.id);
-                  if (selectionMode) toggleSelected(item.id);
-                  else handleOpenSource(item);
-                }}
-                className={cn(
-                  "group relative -mx-2.5 flex min-h-[52px] cursor-pointer items-center gap-3 rounded-[10px] px-2.5 py-1.5 transition-colors duration-100",
-                  isSelected
-                    ? "bg-marker-soft"
-                    : isFocusedRow && isFocusedRegion
-                      ? "bg-accent"
-                      : isFocusedRow
-                        ? "bg-muted/70"
-                        : "hover:bg-muted",
-                )}
-              >
-                {isFocusedRow && isFocusedRegion && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute inset-y-2 left-0.5 w-[2px] rounded-full bg-foreground"
-                  />
-                )}
-
-                {selectionMode && (
-                  <div className="flex w-7 shrink-0 items-center justify-center">
-                    <input
-                      type="checkbox"
-                      checked={isSelected}
-                      onChange={() => {}}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setFocusedItemId(item.id);
-                        toggleSelected(item.id, e.shiftKey);
-                      }}
-                      aria-label={`Select ${item.title}`}
-                      className="size-4 cursor-pointer accent-primary"
-                    />
-                  </div>
-                )}
-
-                <SourceTile kind={kind} />
-
-                <div className="flex min-w-0 flex-1 flex-col justify-center">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <TriageMark triage={item.triage} />
-                    <span
-                      className={cn(
-                        "truncate font-serif text-[16px] font-medium leading-[22px]",
-                        item.triage === "cut" ? "text-muted-foreground" : "text-foreground",
-                      )}
-                    >
-                      {item.title}
-                    </span>
-                    <TagChips tags={item.tags} className="shrink-0" />
-                    {hasNote && (
-                      <span
-                        role="img"
-                        aria-label="Has a note"
-                        title={item.note ?? "Has a note"}
-                        className="inline-flex shrink-0 text-muted-foreground"
-                      >
-                        <MessageSquare className="size-3.5" aria-hidden="true" />
-                      </span>
-                    )}
-                  </div>
-                  {metaLine && (
-                    <div
-                      className={cn(
-                        "truncate font-sans text-[12px] leading-[16px]",
-                        tldr ? "text-foreground/75" : "text-muted-foreground",
-                      )}
-                      title={tldr ? tldr.tldr.gist : undefined}
-                    >
-                      {metaLine}
-                    </div>
-                  )}
-                </div>
-
-                <div className="hidden w-24 shrink-0 text-right font-sans text-[13px] leading-[18px] text-muted-foreground @[560px]/view:block">
-                  {kind.name}
-                </div>
-
-                <div className="hidden w-16 shrink-0 text-right font-sans text-[12.5px] leading-[18px] text-muted-foreground tabular-nums @[440px]/view:block">
-                  {formatSavedDate(item.created_at)}
-                </div>
-
-                <div className="flex w-5 shrink-0 items-center justify-end">
-                  {tldrState?.status === "writing" ? (
-                    <span role="img" aria-label="Writing the TL;DR" title="Writing the TL;DR">
-                      <Loader2
-                        className="size-3.5 text-muted-foreground motion-safe:animate-spin"
-                        aria-hidden="true"
-                      />
-                    </span>
-                  ) : (
-                    <StatusIcon status={item.status} error={item.error} />
-                  )}
-                </div>
-
-                {/* Row actions: on hover, on keyboard focus, and on the keyboard-focused row */}
-                <div
-                  className={cn(
-                    "flex shrink-0 items-center justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100",
-                    isFocusedRow && isFocusedRegion && "opacity-100",
-                  )}
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFocusedItemId(item.id);
-                      setNoteItem(item);
-                    }}
-                    aria-label="Add or edit note"
-                    className="flex size-7 cursor-pointer items-center justify-center rounded-[7px] text-muted-foreground transition-colors hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-                    title="Note (n)"
-                  >
-                    <MessageSquare className="size-3.5" />
-                  </button>
-
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <button
-                        type="button"
-                        aria-label="Source menu"
-                        className="flex size-7 cursor-pointer items-center justify-center rounded-[7px] text-muted-foreground transition-colors hover:bg-background hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-                      >
-                        <MoreVertical className="size-3.5" />
-                      </button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-48">
-                      {canRead && (
-                        <DropdownMenuItem
-                          onClick={() => {
-                            setFocusedItemId(item.id);
-                            onOpenReader?.(item);
-                          }}
-                        >
-                          <BookOpen className="size-3.5" />
-                          <span>Reader view</span>
-                          <Kbd>↵</Kbd>
-                        </DropdownMenuItem>
-                      )}
-
-                      <DropdownMenuItem
-                        onClick={() => {
-                          setFocusedItemId(item.id);
-                          handleOpenSource(item, { forceExternal: true });
-                        }}
-                      >
-                        <ExternalLink className="size-3.5" />
-                        <span>{item.kind === "image" ? "Open image" : "Open in browser"}</span>
-                        <Kbd>⇧↵ / o</Kbd>
-                      </DropdownMenuItem>
-
-                      <DropdownMenuItem
-                        onClick={() => {
-                          setFocusedItemId(item.id);
-                          void handleCopyLinks([item]);
-                        }}
-                      >
-                        <Copy className="size-3.5" />
-                        <span>Copy link</span>
-                        <Kbd>y</Kbd>
-                      </DropdownMenuItem>
-
-                      <DropdownMenuItem
-                        onClick={() => {
-                          setFocusedItemId(item.id);
-                          setTagsTarget([item]);
-                        }}
-                      >
-                        <Tag className="size-3.5" />
-                        <span>Tags</span>
-                        <Kbd>t</Kbd>
-                      </DropdownMenuItem>
-
-                      <DropdownMenuItem
-                        onClick={() => {
-                          setFocusedItemId(item.id);
-                          setSummaryTarget(item);
-                        }}
-                      >
-                        <FileText className="size-3.5" />
-                        <span>Summary</span>
-                        <Kbd>u</Kbd>
-                      </DropdownMenuItem>
-
-                      <DropdownMenuItem
-                        onClick={() => {
-                          setFocusedItemId(item.id);
-                          setMoveOpen(true);
-                        }}
-                      >
-                        <FolderIcon className="size-3.5" />
-                        <span>Move to group</span>
-                        <Kbd>m</Kbd>
-                      </DropdownMenuItem>
-
-                      <DropdownMenuItem
-                        onClick={() => {
-                          setFocusedItemId(item.id);
-                          setRenameItemTarget(item);
-                          setRenameValue(item.title);
-                        }}
-                      >
-                        <Pencil className="size-3.5" />
-                        <span>Rename</span>
-                        <Kbd>e / F2</Kbd>
-                      </DropdownMenuItem>
-
-                      <DropdownMenuItem
-                        onClick={() => {
-                          setFocusedItemId(item.id);
-                          setNoteItem(item);
-                        }}
-                      >
-                        <MessageSquare className="size-3.5" />
-                        <span>{hasNote ? "Edit note" : "Add note"}</span>
-                        <Kbd>n</Kbd>
-                      </DropdownMenuItem>
-
-                      <DropdownMenuSeparator />
-
-                      <DropdownMenuItem
-                        onClick={() => {
-                          setFocusedItemId(item.id);
-                          setDeleteConfirmOpen(true);
-                        }}
-                        variant="destructive"
-                      >
-                        <Trash2 className="size-3.5" />
-                        <span>Delete</span>
-                        <Kbd>{isMac ? "⌦" : "Del"}</Kbd>
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
-              </motion.div>
+                item={item}
+                index={index}
+                isSelected={selectedIds.has(item.id)}
+                isFocusedRow={isFocusedRow}
+                hasKeyboard={isFocusedRow && isFocusedRegion}
+                selectionMode={selectionMode}
+                tldr={tldrPrefs.showInList ? tldrEngine.tldrs.get(item.id) : undefined}
+                isWriting={tldrEngine.states.get(item.id)?.status === "writing"}
+                onAction={handleRowAction}
+                watchRow={watchRow}
+              />
             );
           })
         )}

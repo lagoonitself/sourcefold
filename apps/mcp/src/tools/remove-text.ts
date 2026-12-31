@@ -79,55 +79,25 @@ function footnoteDefRanges(body: string): Array<{ start: number; end: number }> 
 }
 
 interface StoredUndo {
-  id?: string;
   before: string;
   after_hash: string;
   lost: Highlight[];
 }
 
-async function rememberRemoval(
-  ctx: ToolContext,
-  sourceId: string,
-  entry: { before: string; after: string; lost: Highlight[] },
-): Promise<void> {
-  if (ctx.mode !== "remote") {
-    const stack = undoStacks.get(sourceId) ?? [];
-    stack.push({ before: entry.before, after: entry.after, lost: entry.lost });
-    undoStacks.set(sourceId, stack);
-    return;
-  }
-  await ctx.api.post(`/items/${encodeURIComponent(sourceId)}/text-undos`, {
-    before: entry.before,
-    after_hash: removalHash(entry.after),
-    lost: entry.lost,
-  });
+function rememberRemoval(sourceId: string, entry: UndoEntry): void {
+  const stack = undoStacks.get(sourceId) ?? [];
+  stack.push(entry);
+  undoStacks.set(sourceId, stack);
 }
 
-async function takeRemoval(ctx: ToolContext, sourceId: string): Promise<StoredUndo | null> {
-  if (ctx.mode !== "remote") {
-    const stack = undoStacks.get(sourceId);
-    const last = stack?.[stack.length - 1];
-    if (!last) return null;
-    return { before: last.before, after_hash: removalHash(last.after), lost: last.lost };
-  }
-  const row = await ctx.api.get<StoredUndo | null>(
-    `/items/${encodeURIComponent(sourceId)}/text-undos`,
-  );
-  if (!row || typeof row.before !== "string" || typeof row.after_hash !== "string") return null;
-  return {
-    id: row.id,
-    before: row.before,
-    after_hash: row.after_hash,
-    lost: Array.isArray(row.lost) ? row.lost : [],
-  };
+function takeRemoval(sourceId: string): StoredUndo | null {
+  const last = undoStacks.get(sourceId)?.at(-1);
+  if (!last) return null;
+  return { before: last.before, after_hash: removalHash(last.after), lost: last.lost };
 }
 
-async function dropRemoval(ctx: ToolContext, sourceId: string): Promise<void> {
-  if (ctx.mode !== "remote") {
-    undoStacks.get(sourceId)?.pop();
-    return;
-  }
-  await ctx.api.delete(`/items/${encodeURIComponent(sourceId)}/text-undos`);
+function dropRemoval(sourceId: string): void {
+  undoStacks.get(sourceId)?.pop();
 }
 
 function toInput(h: Highlight): HighlightInput {
@@ -169,9 +139,7 @@ export function registerRemoveTextTools(server: McpServer, ctx: ToolContext): vo
     name: "remove_text",
     title: "Remove text from a source",
     description:
-      ctx.mode === "remote"
-        ? "Cuts text the user doesn't want out of a saved source (an article, transcript, web page, PDF or thread). The source's file, its Drive copy and the reader all change. Give exactly one of quote (a passage as read_source showed it; for a long one its first words ... its last words) or section (a section number from read_source's outline: the heading and everything under it, including a References section made of footnotes). Whole paragraphs go with their markup; part of a paragraph, heading or one-line list item can go on its own. Highlights inside the removed text are deleted with it. Only remove what the user asked for. undo_remove_text puts the last removal back, including one made in an earlier request. Pass dry_run=true to report the cut without saving it."
-        : "Cuts text the user doesn't want out of a saved source (an article, transcript, web page, PDF or thread), like the Remove text mode of the desktop reader: the source's file, its Drive copy and the reader all change. Give exactly one of quote (a passage as read_source showed it; for a long one its first words ... its last words) or section (a section number from read_source's outline: the heading and everything under it, including a References section made of footnotes). Whole paragraphs go with their markup; part of a paragraph, heading or one-line list item can go on its own. Highlights inside the removed text are deleted with it. Only remove what the user asked for. undo_remove_text puts the last removal back. Pass dry_run=true to report the cut without saving it.",
+      "Cuts text the user doesn't want out of a saved source (an article, transcript, web page, PDF or thread), like the Remove text mode of the desktop reader: the source's file and the reader change. Give exactly one of quote (a passage as read_source showed it; for a long one its first words ... its last words) or section (a section number from read_source's outline: the heading and everything under it, including a References section made of footnotes). Whole paragraphs go with their markup; part of a paragraph, heading or one-line list item can go on its own. Highlights inside the removed text are deleted with it. Only remove what the user asked for. undo_remove_text puts the last removal back. Pass dry_run=true to report the cut without saving it.",
     input: {
       source_id: z.string().min(1).describe("The source to cut text from."),
       quote: z
@@ -303,17 +271,11 @@ export function registerRemoveTextTools(server: McpServer, ctx: ToolContext): vo
           failedDeletes.push(h.id);
         }
       }
-      // The cut is already saved, so a failure to keep the undo must not read as "nothing removed".
-      let undoKept = true;
-      try {
-        await rememberRemoval(ctx, ref.id, { before: reader.body, after: next, lost });
-      } catch {
-        undoKept = false;
-      }
+      rememberRemoval(ref.id, { before: reader.body, after: next, lost });
 
       const lines = [
         `Removed ${what} from "${ref.title}" [${ref.id}].`,
-        `The text went from ${shownBefore.toLocaleString("en-US")} to ${shownAfter.toLocaleString("en-US")} characters; Drive and the reader update by themselves.`,
+        `The text went from ${shownBefore.toLocaleString("en-US")} to ${shownAfter.toLocaleString("en-US")} characters; the reader updates by itself.`,
       ];
       if (lost.length > 0) {
         lines.push(
@@ -327,11 +289,7 @@ export function registerRemoveTextTools(server: McpServer, ctx: ToolContext): vo
           `Couldn't delete ${plural(failedDeletes.length, "highlight")} (${failedDeletes.join(", ")}); the reader will show them as not found.`,
         );
       }
-      lines.push(
-        undoKept
-          ? "undo_remove_text with this source_id puts it back."
-          : "The removed text couldn't be kept for undo. To put it back, open the source in the Sourcefold desktop app and use Edit as text.",
-      );
+      lines.push("undo_remove_text with this source_id puts it back.");
       return lines.join("\n");
     },
   });
@@ -340,20 +298,16 @@ export function registerRemoveTextTools(server: McpServer, ctx: ToolContext): vo
     name: "undo_remove_text",
     title: "Undo removing text",
     description:
-      ctx.mode === "remote"
-        ? "Puts back the last text remove_text cut out of a source, with the highlights that went with it. The removed text is kept on the server, so this works in a later request. Call it again to undo the removal before that. Refuses when the source's text was changed some other way since."
-        : "Puts back the last text remove_text cut out of a source in this session, with the highlights that went with it. Call it again to undo the removal before that. Refuses when the source's text was changed some other way since.",
+      "Puts back the last text remove_text cut out of a source in this session, with the highlights that went with it. Call it again to undo the removal before that. Refuses when the source's text was changed some other way since.",
     input: {
       source_id: z.string().min(1).describe("The source remove_text changed."),
     },
     run: async ({ source_id }) => {
       const nothingToUndo = () =>
         new Error(
-          ctx.mode === "remote"
-            ? "There is no removal to undo for this source."
-            : "There is no removal to undo for this source (undo only covers removals made since Claude Desktop started Sourcefold).",
+          "There is no removal to undo for this source (undo only covers removals made since Claude started Sourcefold).",
         );
-      let last = await takeRemoval(ctx, source_id);
+      let last = takeRemoval(source_id);
       if (!last) throw nothingToUndo();
       const ref = await loadEditable(ctx, source_id, undefined);
       const current = readerTextOf(
@@ -367,11 +321,11 @@ export function registerRemoveTextTools(server: McpServer, ctx: ToolContext): vo
       for (let guard = 0; last && currentHash !== last.after_hash; guard++) {
         if (removalHash(last.before) !== currentHash || guard >= 10) break;
         try {
-          await dropRemoval(ctx, source_id);
+          dropRemoval(source_id);
         } catch {
           throw nothingToUndo();
         }
-        last = await takeRemoval(ctx, source_id);
+        last = takeRemoval(source_id);
       }
       if (!last) throw nothingToUndo();
       if (currentHash !== last.after_hash) {
@@ -383,7 +337,7 @@ export function registerRemoveTextTools(server: McpServer, ctx: ToolContext): vo
       await ctx.api.patch(`/items/${encodeURIComponent(ref.id)}`, { markdown: last.before });
       forgetCachedSource(ref.id);
       try {
-        await dropRemoval(ctx, source_id);
+        dropRemoval(source_id);
       } catch {
         // The text is back. The next undo sees the leftover entry's text is back and skips it.
       }

@@ -3,7 +3,7 @@ import type { Folder } from "./api";
 import type { ResolvedTarget } from "./target";
 
 // The popup paints from this at once and refreshes it in the background, so opening it never
-// waits on the desktop app or the network. It holds no token.
+// waits on the desktop app or the network.
 const POPUP_CACHE_KEY = "sourcefold:popupCache";
 
 export interface TargetSnapshot {
@@ -18,8 +18,7 @@ export interface PopupCache {
 }
 
 export function snapshotOf(target: ResolvedTarget): TargetSnapshot {
-  const key = target.type === "account" ? `account:${target.email ?? target.via}` : target.type;
-  return { key, type: target.type, displayLabel: target.displayLabel };
+  return { key: target.type, type: target.type, displayLabel: target.displayLabel };
 }
 
 export async function readPopupCache(): Promise<PopupCache | null> {
